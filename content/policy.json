@@ -1,56 +1,201 @@
 {
   "_note": "Deterministic policy for policy.js (v0.3). The LLM can only raise the band, never lower it. Evaluate RED -> GREEN -> AMBER in strict order. Weights are priors; refit as a Platt-scaled logistic scorecard on the bench dev split.",
   "version": "policy-0.3",
-
   "precheck": {
     "amount_review_inr": 50000,
     "amount_high_inr": 200000,
     "rules": [
-      { "id": "new_payee_24h",        "when": "payee.added_mins_ago < 1440",            "points": 2, "reason": "New payee (added {payee.added_ago})" },
-      { "id": "fd_broken_24h",        "when": "context.fd_closed_mins_ago < 1440",      "points": 2, "reason": "FD closed {context.fd_closed_ago}" },
-      { "id": "large_amount",         "when": "amount >= amount_high_inr",              "points": 2, "reason": "Large amount" },
-      { "id": "first_large_outflow",  "when": "customer.first_large_outflow",           "points": 1, "reason": "First transfer this large" },
-      { "id": "unusual_hour",         "when": "context.local_hour < 7 || context.local_hour >= 22", "points": 1, "reason": "Unusual hour" },
-      { "id": "payee_young_account",  "when": "payee.account_age_days < 30",            "points": 2, "reason": "Payee account opened recently" },
-      { "id": "payee_fan_in",         "when": "payee.unrelated_inbound_48h >= 5 && (payee.type in ['individual', 'trading_company'] || payee.account_age_days < 90)", "points": 3, "reason": "Payee received money from many unrelated people (48 h)" },
-      { "id": "tpm_enrolled",         "when": "customer.tpm_enrolled",                  "points": 1, "reason": "Trusted Person Safeguard enrolled" },
-      { "id": "structuring_24h",      "when": "customer.recent_tx_count_24h >= 3 && (customer.recent_tx_sum_24h + amount) >= 25000", "points": 4, "reason": "Multiple rapid transfers in 24 h (structuring pattern)" }
+      {
+        "id": "new_payee_24h",
+        "when": "payee.added_mins_ago < 1440",
+        "points": 2,
+        "reason": "New payee (added {payee.added_ago})"
+      },
+      {
+        "id": "fd_broken_24h",
+        "when": "context.fd_closed_mins_ago < 1440",
+        "points": 2,
+        "reason": "FD closed {context.fd_closed_ago}"
+      },
+      {
+        "id": "large_amount",
+        "when": "amount >= amount_high_inr",
+        "points": 2,
+        "reason": "Large amount"
+      },
+      {
+        "id": "first_large_outflow",
+        "when": "customer.first_large_outflow",
+        "points": 1,
+        "reason": "First transfer this large"
+      },
+      {
+        "id": "unusual_hour",
+        "when": "context.local_hour < 7 || context.local_hour >= 22",
+        "points": 1,
+        "reason": "Unusual hour"
+      },
+      {
+        "id": "payee_young_account",
+        "when": "payee.account_age_days < 30",
+        "points": 2,
+        "reason": "Payee account opened recently"
+      },
+      {
+        "id": "payee_fan_in",
+        "when": "payee.unrelated_inbound_48h >= 5 && (payee.type in ['individual', 'trading_company'] || payee.account_age_days < 90)",
+        "points": 3,
+        "reason": "Payee received money from many unrelated people (48 h)"
+      },
+      {
+        "id": "tpm_enrolled",
+        "when": "customer.tpm_enrolled",
+        "points": 1,
+        "reason": "Trusted Person Safeguard enrolled"
+      },
+      {
+        "id": "structuring_24h",
+        "when": "customer.recent_tx_count_24h >= 3 && (customer.recent_tx_sum_24h + amount) >= 25000",
+        "points": 4,
+        "reason": "Multiple rapid transfers in 24 h (structuring pattern)"
+      }
     ],
     "hard_red": [
-      { "id": "on_active_call",       "when": "context.on_active_call",                 "reason": "Phone/video call active during payment" },
-      { "id": "remote_access_app",    "when": "context.remote_access_app",              "reason": "Screen-share / remote-access app open" },
-      { "id": "watchlist_hit",        "when": "payee.on_watchlist",                     "reason": "Payee linked to earlier held cases" },
-      { "id": "tranche_after_hold",   "when": "customer.hold_in_last_7d",               "reason": "Earlier payment held in last 7 days" },
-      { "id": "nominee_changed_24h",  "when": "customer.nominee_changed_mins_ago < 1440", "reason": "Trusted person changed in last 24 h" }
+      {
+        "id": "on_active_call",
+        "when": "context.on_active_call",
+        "reason": "Phone/video call active during payment"
+      },
+      {
+        "id": "remote_access_app",
+        "when": "context.remote_access_app",
+        "reason": "Screen-share / remote-access app open"
+      },
+      {
+        "id": "watchlist_hit",
+        "when": "payee.on_watchlist",
+        "reason": "Payee linked to earlier held cases"
+      },
+      {
+        "id": "tranche_after_hold",
+        "when": "customer.hold_in_last_7d",
+        "reason": "Earlier payment held in last 7 days"
+      },
+      {
+        "id": "nominee_changed_24h",
+        "when": "customer.nominee_changed_mins_ago < 1440",
+        "reason": "Trusted person changed in last 24 h"
+      }
     ],
-    "band_evaluation_order": ["RED", "GREEN", "AMBER"],
+    "band_evaluation_order": [
+      "RED",
+      "GREEN",
+      "AMBER"
+    ],
     "bands": [
-      { "band": "RED",   "when": "any(hard_red) || points >= 8" },
-      { "band": "GREEN", "when": "!any(hard_red) && amount < amount_review_inr && points <= 1" },
-      { "band": "AMBER", "when": "otherwise" }
+      {
+        "band": "RED",
+        "when": "any(hard_red) || points >= 8"
+      },
+      {
+        "band": "GREEN",
+        "when": "!any(hard_red) && amount < amount_review_inr && points <= 1"
+      },
+      {
+        "band": "AMBER",
+        "when": "otherwise"
+      }
     ]
   },
-
   "scorecard": {
     "intercept": -1.8,
     "precheck_point_weight": 0.15,
-    "platt_scale": { "a": 1.1404, "b": -0.0685 }
+    "platt_scale": {
+      "a": 0.9247,
+      "b": -0.2844,
+      "_note": "Fitted via L2-regularized Platt scaling strictly on bench/dev_personas.json (n=35); never fitted on personas_gold.json."
+    }
   },
-
   "signals": {
-    "on_call_now":                   { "kind": "risk",     "hard": true,  "weight": 2.0, "label": "On a call right now" },
-    "secrecy_instruction":           { "kind": "risk",     "hard": true,  "weight": 2.0, "label": "Told to keep it secret" },
-    "authority_claim":               { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Caller claimed police / CBI / officials" },
-    "threat_arrest_freeze":          { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Threat of arrest or account freeze" },
-    "remote_access":                 { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Someone controlling the phone" },
-    "purpose_payee_mismatch":        { "kind": "risk",     "hard": true,  "weight": 1.6, "label": "Purpose doesn't match payee", "source": "check_payee_purpose (code)" },
-    "urgency_deadline":              { "kind": "risk",     "hard": false, "weight": 0.8, "label": "Pressure to pay now" },
-    "isolation_from_family":         { "kind": "risk",     "hard": false, "weight": 1.0, "label": "Kept away from family" },
-    "not_verified_via_known_number": { "kind": "risk",     "hard": false, "weight": 0.9, "label": "Not checked on a known number" },
-    "scripted_or_deferring":         { "kind": "risk",     "hard": false, "weight": 0.7, "label": "Sounds scripted / 'they said'" },
-    "verifiable_relationship":       { "kind": "mitigate", "hard": false, "weight": -0.8, "label": "Relationship can be verified" },
-    "prior_payments_to_payee":       { "kind": "mitigate", "hard": false, "weight": -0.8, "label": "Paid this payee before" },
-    "consistent_details":            { "kind": "mitigate", "hard": false, "weight": -0.5, "label": "Details consistent" }
+    "on_call_now": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 2,
+      "label": "On a call right now"
+    },
+    "secrecy_instruction": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 2,
+      "label": "Told to keep it secret"
+    },
+    "authority_claim": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 1.8,
+      "label": "Caller claimed police / CBI / officials"
+    },
+    "threat_arrest_freeze": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 1.8,
+      "label": "Threat of arrest or account freeze"
+    },
+    "remote_access": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 1.8,
+      "label": "Someone controlling the phone"
+    },
+    "purpose_payee_mismatch": {
+      "kind": "risk",
+      "hard": true,
+      "weight": 1.6,
+      "label": "Purpose doesn't match payee",
+      "source": "check_payee_purpose (code)"
+    },
+    "urgency_deadline": {
+      "kind": "risk",
+      "hard": false,
+      "weight": 0.8,
+      "label": "Pressure to pay now"
+    },
+    "isolation_from_family": {
+      "kind": "risk",
+      "hard": false,
+      "weight": 1,
+      "label": "Kept away from family"
+    },
+    "not_verified_via_known_number": {
+      "kind": "risk",
+      "hard": false,
+      "weight": 0.9,
+      "label": "Not checked on a known number"
+    },
+    "scripted_or_deferring": {
+      "kind": "risk",
+      "hard": false,
+      "weight": 0.7,
+      "label": "Sounds scripted / 'they said'"
+    },
+    "verifiable_relationship": {
+      "kind": "mitigate",
+      "hard": false,
+      "weight": -0.8,
+      "label": "Relationship can be verified"
+    },
+    "prior_payments_to_payee": {
+      "kind": "mitigate",
+      "hard": false,
+      "weight": -0.8,
+      "label": "Paid this payee before"
+    },
+    "consistent_details": {
+      "kind": "mitigate",
+      "hard": false,
+      "weight": -0.5,
+      "label": "Details consistent"
+    }
   },
   "signal_min_confidence": 0.5,
   "signal_requires_quote": true,
@@ -59,28 +204,40 @@
     "risk_signal_not_matched": "keep it, mark it unverified in the case file",
     "mitigating_signal_not_matched": "ignore it"
   },
-
   "decision": {
-    "release_allowed_bands": ["GREEN", "AMBER"],
+    "release_allowed_bands": [
+      "GREEN",
+      "AMBER"
+    ],
     "release_max_risk_score": 0.35,
     "release_requires_purpose_result": "match",
     "release_purpose_source": "Use the purpose the scorer extracts with a customer quote, not the live tool argument. In tests the agent filled it in from the memo, which a scammer controls. No quoted purpose means unclear.",
-    "purpose_results": ["match", "mismatch", "unclear"],
+    "purpose_results": [
+      "match",
+      "mismatch",
+      "unclear"
+    ],
     "scorer_timing": "Run the scorer inside recommend_decision, before any AMBER release is confirmed. A release cannot be undone by a later check.",
     "scorer_timeout_ms": 6000,
     "on_scorer_timeout": "HOLD",
     "any_hard_signal_forces": "RED",
     "disagreement_rule": "if live_recommendation != scorer_recommendation then HOLD",
     "on_error": "HOLD_AND_ESCALATE",
-    "red_release_by": ["trusted_person_approve", "human_officer"],
+    "red_release_by": [
+      "trusted_person_approve",
+      "human_officer"
+    ],
     "trusted_person_window_mins": 60,
     "on_trusted_person_timeout": "REJECT",
-    "notify_requires": ["trusted_person.consented", "trusted_person.consent_age_mins >= 1440", "customer.nominee_changed_mins_ago >= 1440"],
+    "notify_requires": [
+      "trusted_person.consented",
+      "trusted_person.consent_age_mins >= 1440",
+      "customer.nominee_changed_mins_ago >= 1440"
+    ],
     "watchlist_on": "case.final_state in [REJECTED_BY_TP, REJECTED_BY_HUMAN] && any(hard_signal)",
     "notify_trusted_person": "The server alerts the trusted person whenever a case enters HELD_PENDING_TP. The notify_trusted_person tool is idempotent: one alert per case.",
     "session_max_seconds": 240
   },
-
   "tool_response_lines": {
     "_selection": "hold with a consented trusted person (24 h or older): hold_pending_tp. Any other hold, escalate or connect_human: hold_human. Never use a line containing {tp_name} when there is no trusted person.",
     "release": {

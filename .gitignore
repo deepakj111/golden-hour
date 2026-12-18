@@ -1,4 +1,12 @@
 .env
+.env.*
+!.env.example
 node_modules/
 *:Zone.Identifier
 bench/bench_cache.json
+local/
+review/
+.claude/
+CLAUDE.md
+*.pdf
+*.docx

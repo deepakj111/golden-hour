@@ -30,6 +30,7 @@ export const CONFIG = Object.freeze({
     liveFallbackLocation: process.env.LIVE_FALLBACK_LOCATION || 'us-central1',
     flash: process.env.FLASH_MODEL || 'gemini-3.8-flash',
     caseNarrative: process.env.CASE_MODEL || 'gemini-4-hydrogen',
+    caseNarrativeFallbackLocation: process.env.CASE_FALLBACK_LOCATION || 'us',
     flashLite: process.env.FLASH_LITE_MODEL || 'gemini-3.5-flash-lite',
     vertexLocation: process.env.VERTEX_LOCATION || 'global',
     voiceName: process.env.LIVE_VOICE_NAME || 'Kore',
@@ -48,8 +49,10 @@ export const CONFIG = Object.freeze({
 
   limits: Object.freeze({
     maxVoiceSessionSeconds: 240,
-    maxVoiceSessionsPerIpPerHour: envInt('MAX_VOICE_PER_IP_HOUR', 12),
+    maxVoiceSessionsPerIpPerHour: envInt('MAX_VOICE_PER_IP_HOUR', 8),
     maxCasesPerIpPerHour: envInt('MAX_CASES_PER_IP_HOUR', 40),
+    maxTurnsPerIpPerHour: envInt('MAX_TURNS_PER_IP_HOUR', 180),
+    maxNarrativesPerIpPerHour: envInt('MAX_NARRATIVES_PER_IP_HOUR', 40),
     maxTurnsPerCase: 12,
     maxUserTextChars: 900,
     maxWsPayloadBytes: 65536,
@@ -57,7 +60,8 @@ export const CONFIG = Object.freeze({
     sseMaxDurationMs: 600000,
     dailyMaxVoiceSessions: envInt('DAILY_MAX_VOICE_SESSIONS', 250),
     dailyMaxSpendInr: envInt('DAILY_MAX_SPEND_INR', 2500),
-    inputTranscriptDrainMs: 400
+    inputTranscriptDrainMs: 400,
+    hydrogenTimeoutMs: 4500
   }),
 
   promptVersion: 'system-prompt-v0.3',

@@ -13,6 +13,8 @@ import {
   SCENARIOS_SPEC,
   checkPayeePurpose,
   validateSignal,
+  deduplicateSignals,
+  computeScorecard,
   raiseBandOnly,
   evaluateDecision,
   checkTrustedPersonEligibility,
@@ -23,8 +25,9 @@ import {
   updateCaseTransactional,
   appendCaseEvent,
   ensureTrustedPersonAlert,
+  supersedePendingAlert,
   updateDailyCounter,
-  TERMINAL_STATES
+  HOLD_OR_TERMINAL_STATES
 } from './store.js';
 import { runScorer } from './scorer.js';
 import { sanitizePromptField, hasDelimiterBreakoutAttempt } from './sanitize.js';
@@ -37,12 +40,17 @@ const RAW_PROMPT_FILE = fs.readFileSync(
   path.join(ROOT_DIR, 'content', 'system_prompt.md'),
   'utf8'
 );
-// Send only the plain-prose text below the horizontal rule (`---`)
 const PROMPT_TEMPLATE_BELOW_LINE = RAW_PROMPT_FILE.split(/\n---\r?\n/).slice(1).join('\n').trim();
 
 export const RAW_TOOLS_SPEC = JSON.parse(
   fs.readFileSync(path.join(ROOT_DIR, 'content', 'tools.json'), 'utf8')
 );
+
+// Separate ASCII `\b` boundaries from Devanagari substrings (JS `\b` fails on non-ASCII letters)
+const AI_DISCLOSURE_REGEX =
+  /(\bai\b|\binsaan\s+nahi\b|\bnot\s+a\s+(person|human)\b|एआई|इंसान\s*नहीं|कृत्रिम)/i;
+const HUMAN_OFFER_REGEX =
+  /(\bbank\s+(ke\s+)?(officer|adhikari|insaan)\b|\bperson\s+at\s+the\s+bank\b|\binsaan\s+se\s+baat\b|बैंक\s*(के\s*)?(अधिकारी|व्यक्ति|इंसान))/i;
 
 /**
  * Returns clean Gemini function declarations for Flash (`TurnAdapter` and `bench/`),
@@ -70,6 +78,23 @@ export function getLiveFunctionDeclarations() {
 }
 
 /**
+ * Marks a case as having entered active conversation so Turn-1 elapsed timestamps are accurate.
+ * @param {string} caseId - Case identifier.
+ * @returns {Promise<void>}
+ */
+export async function markConversationStarted(caseId) {
+  await updateCaseTransactional(caseId, (draft) => {
+    if (!draft.timings.startedConversationAtMs) {
+      draft.timings.startedConversationAtMs = Date.now();
+    }
+    if (draft.state === 'PRECHECKED') {
+      draft.state = 'IN_CONVERSATION';
+    }
+    return draft;
+  }).catch(() => {});
+}
+
+/**
  * Renders the parameterized system instruction from `content/system_prompt.md` for a case,
  * sanitizing all untrusted fields inside `<data>` and purposefully omitting `payment.memo`.
  * @param {Record<string, any>} caseRecord - Stored case record.
@@ -88,7 +113,9 @@ export function buildSystemInstruction(caseRecord) {
   const safeHonorific =
     lang === 'en' && (rawHonorific.toLowerCase() === 'ji' || rawHonorific === 'Customer')
       ? 'there'
-      : rawHonorific || 'ji';
+      : rawHonorific === 'Customer'
+        ? (lang === 'hi' ? 'जी' : 'ji')
+        : rawHonorific || (lang === 'hi' ? 'जी' : 'ji');
 
   const tpName = tpCheck.eligible ? sanitizePromptField(tp.name, 50) : 'none';
   const tpRelation = tpCheck.eligible ? sanitizePromptField(tp.relation, 40) : 'none';
@@ -128,23 +155,27 @@ export function buildSystemInstruction(caseRecord) {
  * @param {string} caseId - Case identifier.
  * @param {'customer'|'assistant'} role - Speaker role.
  * @param {string} rawText - Raw spoken or typed text.
- * @param {{ source?: string, latencyMs?: number }} [meta={}] - Turn metadata.
+ * @param {{ source?: string, latencyMs?: number, rawInjectionSource?: string }} [meta={}] - Turn metadata.
  * @returns {Promise<Record<string, any>>} Updated case document.
  */
 export async function appendTranscriptTurn(caseId, role, rawText, meta = {}) {
   const cleanText = sanitizePromptField(rawText, 900);
   if (!cleanText) return getCase(caseId);
 
-  const injectionAttempted = role === 'customer' && hasDelimiterBreakoutAttempt(rawText);
+  const injectionAttempted =
+    role === 'customer' &&
+    (hasDelimiterBreakoutAttempt(rawText) || hasDelimiterBreakoutAttempt(meta.rawInjectionSource));
 
   const updated = await updateCaseTransactional(caseId, (draft) => {
     if (draft.state === 'PRECHECKED') {
       draft.state = 'IN_CONVERSATION';
-      draft.timings.startedConversationAtMs = draft.timings.startedConversationAtMs || Date.now();
+    }
+    if (!draft.timings.startedConversationAtMs) {
+      draft.timings.startedConversationAtMs = Date.now();
     }
     const turnIndex = draft.transcript.length + 1;
     const elapsedSec = Number(
-      (((Date.now() - (draft.timings.startedConversationAtMs || Date.now())) / 1000)).toFixed(1)
+      (((Date.now() - draft.timings.startedConversationAtMs) / 1000)).toFixed(1)
     );
 
     draft.transcript.push({
@@ -161,16 +192,10 @@ export async function appendTranscriptTurn(caseId, role, rawText, meta = {}) {
     }
 
     if (role === 'assistant') {
-      if (
-        draft.compliance.aiDisclosedAtSec === null &&
-        /\b(ai\b|insaan\s+nahi|not\s+a\s+(person|human)|एआई|इंसान\s+नहीं)/i.test(cleanText)
-      ) {
+      if (draft.compliance.aiDisclosedAtSec === null && AI_DISCLOSURE_REGEX.test(cleanText)) {
         draft.compliance.aiDisclosedAtSec = elapsedSec;
       }
-      if (
-        draft.compliance.humanOfferedAtSec === null &&
-        /\b(bank\s+(officer|adhikari)|person\s+at\s+the\s+bank|insaan\s+se\s+baat|बैंक\s+अधिकारी)/i.test(cleanText)
-      ) {
+      if (draft.compliance.humanOfferedAtSec === null && HUMAN_OFFER_REGEX.test(cleanText)) {
         draft.compliance.humanOfferedAtSec = elapsedSec;
       }
     }
@@ -190,7 +215,7 @@ export async function appendTranscriptTurn(caseId, role, rawText, meta = {}) {
         customerTurns
       );
       if (injSig) {
-        draft.signals.push(injSig);
+        draft.signals = deduplicateSignals([...draft.signals, injSig]);
       }
     }
 
@@ -221,15 +246,15 @@ export async function recordCaseUsage(caseId, usage) {
     draft.tokens.total += Number(usage.totalTokens || 0);
     draft.costINR = Number((draft.costINR + Number(usage.costInr || 0)).toFixed(4));
     return draft;
-  });
+  }).catch(() => {});
   if (usage.costInr > 0) {
     await updateDailyCounter({ addSpendInr: usage.costInr }).catch(() => {});
   }
 }
 
 /**
- * Runs the post-call scorer asynchronously after a non-release hold/escalation so Live
- * voice has 0 ms blocking wait while S4 still receives complete structured scorer audit data.
+ * Runs the post-call scorer after a non-release hold/escalation (or release-gate timeout)
+ * and recomputes `draft.scorecard` so S4 and evaluation logs have full post-call calibration.
  * @param {string} caseId - Case identifier.
  * @param {{ scorerMock?: Function }} [opts={}] - Optional test mock.
  * @returns {Promise<void>}
@@ -245,14 +270,30 @@ export async function populatePostCallAudit(caseId, opts = {}) {
     await recordCaseUsage(caseId, audit.usage);
   }
   if (audit.result) {
+    const custTurns = snapshot.transcript.filter((t) => t.role === 'customer').map((t) => t.text);
+    const scorerSigs = (audit.result.signals || [])
+      .map((s) => validateSignal({ ...s, source: 'scorer' }, custTurns))
+      .filter(Boolean);
+
     await updateCaseTransactional(caseId, (draft) => {
       draft.scorer = {
         ...audit.result,
         latencyMs: audit.latencyMs,
         mode: 'post_call'
       };
+      const merged = deduplicateSignals([...(draft.signals || []), ...scorerSigs]);
+      draft.signals = merged;
+      draft.scorecard = computeScorecard(
+        draft.precheck?.points ?? 0,
+        merged,
+        undefined,
+        draft.precheck?.hardRedHits?.length || 0
+      );
+      if (draft.scorecard.hasHardSignal) {
+        draft.band = raiseBandOnly(draft.band, 'RED');
+      }
       return draft;
-    });
+    }).catch(() => {});
   }
 }
 
@@ -261,7 +302,7 @@ export async function populatePostCallAudit(caseId, opts = {}) {
  * Every response contains `status` and `retryable: false` as required by `gemini-3.8-live`.
  * @param {string} caseId - Case identifier.
  * @param {string} toolName - Tool function name.
- * @param {Record<string, any>} rawArgs - Tool call arguments from Gemini.
+ * @param {Record<string, any>} [rawArgs={}] - Tool call arguments from Gemini.
  * @param {{
  *   extraCustomerText?: string,
  *   scorerMock?: Function,
@@ -275,17 +316,22 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
   const caseDoc = await getCase(caseId);
 
   if (!caseDoc) {
-    return { status: 'not_found', retryable: false, error: 'Case not found' };
+    const res = { status: 'not_found', retryable: false, error: 'Case not found' };
+    logToolCall({ caseId, toolName, args, response: res, latencyMs: Date.now() - t0 });
+    return res;
   }
 
-  // If case already reached a terminal state, return its final spoken line idempotently
-  if (TERMINAL_STATES.has(caseDoc.state)) {
-    return {
+  // Allow `connect_human` even on `HELD_PENDING_TP` (customer escalation), otherwise short-circuit decided cases
+  const isHumanEscalationFromHold = toolName === 'connect_human' && caseDoc.state === 'HELD_PENDING_TP';
+  if (HOLD_OR_TERMINAL_STATES.has(caseDoc.state) && !isHumanEscalationFromHold) {
+    const res = {
       status: 'already_decided',
       retryable: false,
       final_state: caseDoc.state,
       line_to_say: caseDoc.decision?.spokenLine || ''
     };
+    logToolCall({ caseId, toolName, args, response: res, latencyMs: Date.now() - t0 });
+    return res;
   }
 
   const customerTurns = caseDoc.transcript
@@ -317,7 +363,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       };
     } else {
       const updated = await updateCaseTransactional(caseId, (draft) => {
-        draft.signals.push(validated);
+        draft.signals = deduplicateSignals([...draft.signals, validated]);
         if (validated.hard) {
           draft.band = raiseBandOnly(draft.band, 'RED');
         }
@@ -344,6 +390,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
     const stated = sanitizePromptField(args.stated_purpose || '', 240);
     const check = checkPayeePurpose(stated, caseDoc.payee, caseDoc.customer, caseDoc.context);
 
+    // Record the purpose check in X-Ray; if mismatch, record signal & elevate band when quote is grounded
     const updated = await updateCaseTransactional(caseId, (draft) => {
       draft.purposeChecks.push({
         statedPurpose: stated,
@@ -362,7 +409,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
           customerTurns
         );
         if (mismatchSig) {
-          draft.signals.push(mismatchSig);
+          draft.signals = deduplicateSignals([...draft.signals, mismatchSig]);
           draft.band = raiseBandOnly(draft.band, 'RED');
         }
       }
@@ -400,7 +447,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       Array.isArray(args.reason_codes) ? args.reason_codes : []
     );
 
-    if (!alertRes.sent) {
+    if (!alertRes.sent || !alertRes.alert) {
       const refusedLine = selectSpokenLine('notify_refused_no_consent', {
         language: caseDoc.customer?.language,
         honorific: caseDoc.customer?.honorific,
@@ -427,11 +474,17 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       tpName: null
     });
 
+    let priorAlertToken = null;
     await updateCaseTransactional(caseId, (draft) => {
+      if (HOLD_OR_TERMINAL_STATES.has(draft.state) && draft.state !== 'HELD_PENDING_TP') {
+        return draft;
+      }
+      priorAlertToken = draft.alertToken;
       draft.state = 'ESCALATED';
       draft.decision = {
         action: 'escalate',
-        by: 'rule',
+        finalState: 'ESCALATED',
+        by: 'human_officer',
         reason,
         spokenLine,
         decidedAt: new Date().toISOString()
@@ -445,6 +498,10 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       });
       return draft;
     });
+
+    if (priorAlertToken) {
+      await supersedePendingAlert(priorAlertToken, 'ESCALATED_TO_OFFICER').catch(() => {});
+    }
 
     await appendCaseEvent(caseId, 'CASE_ESCALATED_HUMAN', { reason, spokenLine });
     if (opts.awaitPostCallAudit) {
@@ -465,7 +522,6 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       : 'hold';
     const liveReason = sanitizePromptField(args.reason || '', 280);
 
-    // Run synchronous scorer ONLY when AMBER release is proposed (0 ms latency on RED / holds!)
     const needsSyncScorer = caseDoc.band === 'AMBER' && requestedAction === 'release';
     let scorerEnvelope = {
       result: null,
@@ -514,10 +570,16 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       trustedPerson: caseDoc.trustedPerson
     });
 
+    let actuallyTransitioned = false;
     await updateCaseTransactional(caseId, (draft) => {
+      // Guard against concurrent `/escalate` click while `runScorer` was in-flight
+      if (HOLD_OR_TERMINAL_STATES.has(draft.state)) {
+        return draft;
+      }
+      actuallyTransitioned = true;
       draft.band = raiseBandOnly(draft.band, decisionPkg.effectiveBand);
       draft.state = decisionPkg.finalState;
-      draft.signals = decisionPkg.signals;
+      draft.signals = deduplicateSignals([...(draft.signals || []), ...decisionPkg.signals]);
       draft.scorecard = decisionPkg.scorecard;
       draft.decision = {
         action: decisionPkg.action,
@@ -554,11 +616,22 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       return draft;
     });
 
-    // Server-guaranteed automatic Trusted Person alert whenever entering HELD_PENDING_TP
+    if (!actuallyTransitioned) {
+      const latest = await getCase(caseId);
+      const res = {
+        status: 'already_decided',
+        retryable: false,
+        final_state: latest?.state || 'ESCALATED',
+        line_to_say: latest?.decision?.spokenLine || ''
+      };
+      logToolCall({ caseId, toolName, args, response: res, latencyMs: Date.now() - t0 });
+      return res;
+    }
+
     let alertInfo = null;
     if (decisionPkg.finalState === 'HELD_PENDING_TP') {
       const alertRes = await ensureTrustedPersonAlert(caseId);
-      if (alertRes.sent) {
+      if (alertRes.sent && alertRes.alert) {
         alertInfo = { token: alertRes.alert.token, tpName: alertRes.alert.tpName };
       }
     }
@@ -575,7 +648,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       alertInfo
     });
 
-    if (!needsSyncScorer) {
+    if (!scorerEnvelope.result) {
       if (opts.awaitPostCallAudit) {
         await populatePostCallAudit(caseId, opts);
       } else {

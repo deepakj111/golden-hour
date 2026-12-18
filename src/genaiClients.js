@@ -1,7 +1,8 @@
 /**
  * @file src/genaiClients.js
  * @description Singleton Vertex AI client factory using @google/genai with IAM/ADC
- * (`enterprise: true`, zero API keys in the deployed service) and INR token cost metering.
+ * (`enterprise: true`, zero API keys in the deployed service), regional quota failover,
+ * and complete INR token cost metering across GenerateContent and Interactions APIs.
  */
 
 import dns from 'node:dns';
@@ -10,12 +11,16 @@ import { CONFIG } from './config.js';
 
 dns.setDefaultResultOrder('ipv4first');
 
+// Ensure ambient AI Studio keys in local shells never collide with Vertex IAM ADC (`enterprise: true`)
+delete process.env.GEMINI_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+
 const clientCache = new Map();
 
 /**
  * Returns a cached GoogleGenAI client bound to the given Vertex AI location.
  * Uses Application Default Credentials / Cloud Run service account IAM.
- * @param {string} location - Vertex location ('asia-south1', 'us-central1', or 'global').
+ * @param {string} location - Vertex location ('asia-south1', 'us-central1', 'us', or 'global').
  * @returns {GoogleGenAI} Configured Gen AI SDK client.
  */
 export function getGenAIClient(location) {
@@ -51,10 +56,11 @@ export function getLiveClient(location = CONFIG.models.liveLocation) {
 }
 
 /**
- * Computes token counts and estimated INR cost from a Gemini `usageMetadata` object.
+ * Computes token counts and estimated INR cost from a Gemini `usageMetadata` or
+ * Interactions `usage` object (including `thoughtsTokenCount` and `total_input_tokens`).
  * @param {string} model - Model identifier.
  * @param {Record<string, any>|null|undefined} usageMetadata - SDK usage metadata.
- * @param {{ defaultAudio?: boolean }} [opts={}] - Whether tokens default to audio rates.
+ * @param {{ defaultAudio?: boolean }} [opts={}] - Whether unlabelled modality tokens default to audio.
  * @returns {{ inputTokens: number, outputTokens: number, totalTokens: number, costUsd: number, costInr: number }} Cost summary.
  */
 export function computeUsageCost(model, usageMetadata, opts = {}) {
@@ -66,20 +72,34 @@ export function computeUsageCost(model, usageMetadata, opts = {}) {
     CONFIG.pricing.ratesPerMillionUsd[model] ||
     CONFIG.pricing.ratesPerMillionUsd[CONFIG.models.flash];
 
-  const inputTokens = Number(
+  const baseInput = Number(
     usageMetadata.promptTokenCount ??
-    usageMetadata.inputTokenCount ??
-    usageMetadata.input_tokens ??
-    0
+      usageMetadata.inputTokenCount ??
+      usageMetadata.total_input_tokens ??
+      usageMetadata.input_tokens ??
+      0
   );
-  const outputTokens = Number(
+  const toolInput = Number(
+    usageMetadata.toolUsePromptTokenCount ?? usageMetadata.total_tool_use_tokens ?? 0
+  );
+  const inputTokens = baseInput + toolInput;
+
+  const candidateOutput = Number(
     usageMetadata.candidatesTokenCount ??
-    usageMetadata.responseTokenCount ??
-    usageMetadata.outputTokenCount ??
-    usageMetadata.output_tokens ??
-    0
+      usageMetadata.responseTokenCount ??
+      usageMetadata.outputTokenCount ??
+      usageMetadata.total_output_tokens ??
+      usageMetadata.output_tokens ??
+      0
   );
-  const totalTokens = Number(usageMetadata.totalTokenCount ?? inputTokens + outputTokens);
+  const thoughtTokens = Number(
+    usageMetadata.thoughtsTokenCount ?? usageMetadata.total_thought_tokens ?? 0
+  );
+  const outputTokens = candidateOutput + thoughtTokens;
+
+  const totalTokens = Number(
+    usageMetadata.totalTokenCount ?? usageMetadata.total_tokens ?? inputTokens + outputTokens
+  );
 
   let inputAudioTokens = 0;
   let outputAudioTokens = 0;
@@ -91,7 +111,7 @@ export function computeUsageCost(model, usageMetadata, opts = {}) {
       }
     }
   } else if (opts.defaultAudio) {
-    inputAudioTokens = inputTokens;
+    inputAudioTokens = baseInput;
   }
 
   if (Array.isArray(usageMetadata.candidatesTokensDetails || usageMetadata.responseTokensDetails)) {
@@ -102,7 +122,8 @@ export function computeUsageCost(model, usageMetadata, opts = {}) {
       }
     }
   } else if (opts.defaultAudio) {
-    outputAudioTokens = outputTokens;
+    // Hidden thought tokens are always billed as text, never audio
+    outputAudioTokens = candidateOutput;
   }
 
   const inputTextTokens = Math.max(0, inputTokens - inputAudioTokens);
@@ -126,7 +147,7 @@ export function computeUsageCost(model, usageMetadata, opts = {}) {
 }
 
 /**
- * Retries a transient Vertex AI call on 429 or 503 status codes with exponential backoff.
+ * Retries a transient Vertex AI call on 429/503/network errors with exponential backoff.
  * @template T
  * @param {() => Promise<T>} fn - Async operation to execute.
  * @param {{ retries?: number, baseDelayMs?: number }} [opts={}] - Backoff options.
@@ -134,7 +155,7 @@ export function computeUsageCost(model, usageMetadata, opts = {}) {
  */
 export async function withVertexRetry(fn, opts = {}) {
   const retries = opts.retries ?? 3;
-  const baseDelayMs = opts.baseDelayMs ?? 1200;
+  const baseDelayMs = opts.baseDelayMs ?? 1100;
   let lastErr;
   for (let attempt = 0; attempt <= retries; attempt++) {
     try {
@@ -142,7 +163,7 @@ export async function withVertexRetry(fn, opts = {}) {
     } catch (err) {
       lastErr = err;
       const status = Number(err?.status ?? err?.code ?? err?.statusCode ?? 0);
-      const msg = String(err?.message || '') + ' ' + String(err?.cause?.message || '');
+      const msg = `${String(err?.message || '')} ${String(err?.cause?.message || '')}`;
       const retryable =
         status === 429 ||
         status === 503 ||
@@ -152,7 +173,7 @@ export async function withVertexRetry(fn, opts = {}) {
       if (!retryable || attempt === retries) {
         throw err;
       }
-      const jitter = Math.floor(Math.random() * 400);
+      const jitter = Math.floor(Math.random() * 350);
       await new Promise((r) => setTimeout(r, baseDelayMs * (2 ** attempt) + jitter));
     }
   }
@@ -160,7 +181,7 @@ export async function withVertexRetry(fn, opts = {}) {
 }
 
 /**
- * Invokes `CONFIG.models.flash` on `global` with retries, falling back to
+ * Invokes `CONFIG.models.flash` on `global` with retries, falling back to regional
  * `CONFIG.models.flashLite` in `asia-south1` if Vertex `global` DSQ returns sustained 429/503.
  * @param {{ contents: any, config: Record<string, any> }} params - Generation parameters.
  * @returns {Promise<{ response: any, modelUsed: string, locationUsed: string }>} Response and model metadata.
@@ -174,7 +195,7 @@ export async function generateFlashWithRegionalFallback(params) {
           contents: params.contents,
           config: params.config
         }),
-      { retries: 2, baseDelayMs: 900 }
+      { retries: 2, baseDelayMs: 800 }
     );
     return {
       response,
@@ -190,15 +211,18 @@ export async function generateFlashWithRegionalFallback(params) {
       /429|503|RESOURCE_EXHAUSTED|UNAVAILABLE|overloaded/i.test(msg);
     if (!isQuotaOrOverload) throw err;
 
+    const liteConfig = { ...params.config };
+    delete liteConfig.thinkingConfig;
+
     const regionalClient = getGenAIClient(CONFIG.models.liveLocation);
     const response = await withVertexRetry(
       () =>
         regionalClient.models.generateContent({
           model: CONFIG.models.flashLite,
           contents: params.contents,
-          config: params.config
+          config: liteConfig
         }),
-      { retries: 2, baseDelayMs: 800 }
+      { retries: 2, baseDelayMs: 700 }
     );
     return {
       response,

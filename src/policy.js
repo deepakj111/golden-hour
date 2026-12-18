@@ -24,6 +24,18 @@ export const SCENARIOS_SPEC = JSON.parse(
 const BAND_RANK = Object.freeze({ GREEN: 0, AMBER: 1, RED: 2 });
 
 /**
+ * Coerces an input to a finite number, returning `fallback` on empty string, null, undefined, or NaN.
+ * @param {unknown} val - Raw value.
+ * @param {number} fallback - Default finite number.
+ * @returns {number} Finite numeric value.
+ */
+function finiteNum(val, fallback) {
+  if (val === null || val === undefined || val === '') return fallback;
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+/**
  * Computes logistic sigmoid 1 / (1 + exp(-z)) safely across extreme values.
  * @param {number} z - Real-valued log-odds input.
  * @returns {number} Probability in [0, 1].
@@ -36,7 +48,7 @@ export function sigmoid(z) {
 }
 
 /**
- * Formats a minute duration into human-readable relative time (e.g. "4 min ago", "5 h ago").
+ * Formats a minute duration into human-readable relative time (e.g. "4 min ago", "5 hours ago").
  * @param {number} mins - Elapsed minutes.
  * @returns {string} Human-readable duration phrase.
  */
@@ -67,7 +79,31 @@ export function raiseBandOnly(baseBand, proposedBand) {
 }
 
 /**
- * Resolves dotted property lookups against the pre-check evaluation scope.
+ * Strips outer parentheses only when they wrap the entire expression symmetrically.
+ * @param {string} expr - Expression string.
+ * @returns {string} Unwrapped expression.
+ */
+function stripBalancedOuterParens(expr) {
+  let s = expr.trim();
+  while (s.startsWith('(') && s.endsWith(')')) {
+    let depth = 0;
+    let wrapsAll = true;
+    for (let i = 0; i < s.length; i++) {
+      if (s[i] === '(') depth++;
+      else if (s[i] === ')') depth--;
+      if (depth === 0 && i < s.length - 1) {
+        wrapsAll = false;
+        break;
+      }
+    }
+    if (!wrapsAll) break;
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/**
+ * Resolves dotted property lookups safely with `Object.hasOwn` to block prototype traversal.
  * @param {string} expr - Dotted identifier or literal token.
  * @param {Record<string, unknown>} scope - Evaluation context dictionary.
  * @returns {unknown} Resolved value.
@@ -83,51 +119,91 @@ function resolveToken(expr, scope) {
   ) {
     return trimmed.slice(1, -1);
   }
-  if (Object.prototype.hasOwnProperty.call(scope, trimmed)) {
+  if (Object.hasOwn(scope, trimmed)) {
     return scope[trimmed];
   }
   const parts = trimmed.split('.');
   let cur = scope;
   for (const p of parts) {
-    if (cur === null || cur === undefined || typeof cur !== 'object') return undefined;
+    if (cur === null || cur === undefined || typeof cur !== 'object' || !Object.hasOwn(cur, p)) {
+      return undefined;
+    }
     cur = cur[p];
   }
   return cur;
 }
 
 /**
+ * Splits an expression string by a binary operator outside quotes, parentheses, and brackets.
+ * @param {string} text - Expression string.
+ * @param {string} op - Operator token ('&&', '||', or '+').
+ * @returns {string[]} Top-level segments.
+ */
+function splitTopLevel(text, op) {
+  const segments = [];
+  let depthParen = 0;
+  let depthBracket = 0;
+  let quoteChar = null;
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoteChar) {
+      if (ch === quoteChar && text[i - 1] !== '\\') quoteChar = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') quoteChar = ch;
+    else if (ch === '(') depthParen++;
+    else if (ch === ')') depthParen--;
+    else if (ch === '[') depthBracket++;
+    else if (ch === ']') depthBracket--;
+    else if (depthParen === 0 && depthBracket === 0 && text.slice(i, i + op.length) === op) {
+      segments.push(text.slice(start, i));
+      i += op.length - 1;
+      start = i + 1;
+    }
+  }
+  segments.push(text.slice(start));
+  return segments;
+}
+
+/**
+ * Evaluates scalar tokens or `+` additions safely without coalescing undefined variables to 0.
+ * @param {string} expr - Arithmetic or token expression.
+ * @param {Record<string, unknown>} scope - Variable dictionary.
+ * @returns {unknown} Evaluated scalar.
+ */
+function evalArithmetic(expr, scope) {
+  const clean = stripBalancedOuterParens(expr);
+  const addParts = splitTopLevel(clean, '+');
+  if (addParts.length > 1) {
+    let sum = 0;
+    for (const part of addParts) {
+      const resolved = evalArithmetic(part, scope);
+      if (resolved === undefined || resolved === null) return NaN;
+      const num = Number(resolved);
+      if (!Number.isFinite(num)) return NaN;
+      sum += num;
+    }
+    return sum;
+  }
+  return resolveToken(clean, scope);
+}
+
+/**
  * Safely evaluates declarative rule conditions from content/policy.json without eval().
- * Supports `&&`, `||`, `!`, parentheses, `<, <=, >, >=, ==, !=`, `+`, and `in [...]`.
  * @param {string} condition - Condition string from policy.json.
  * @param {Record<string, unknown>} scope - Bound variables for evaluation.
  * @returns {boolean} Boolean evaluation outcome.
  */
 export function evaluateCondition(condition, scope) {
-  const src = condition.trim();
+  const src = stripBalancedOuterParens(condition);
   if (src === 'otherwise') return true;
 
-  // Strip balanced outer parentheses
-  if (src.startsWith('(') && src.endsWith(')')) {
-    let depth = 0;
-    let wrapsAll = true;
-    for (let i = 0; i < src.length; i++) {
-      if (src[i] === '(') depth++;
-      else if (src[i] === ')') depth--;
-      if (depth === 0 && i < src.length - 1) {
-        wrapsAll = false;
-        break;
-      }
-    }
-    if (wrapsAll) return evaluateCondition(src.slice(1, -1), scope);
-  }
-
-  // Split top-level OR (`||`) first (lowest precedence)
   const orParts = splitTopLevel(src, '||');
   if (orParts.length > 1) {
     return orParts.some((part) => evaluateCondition(part, scope));
   }
 
-  // Split top-level AND (`&&`)
   const andParts = splitTopLevel(src, '&&');
   if (andParts.length > 1) {
     return andParts.every((part) => evaluateCondition(part, scope));
@@ -140,7 +216,6 @@ export function evaluateCondition(condition, scope) {
     return !evaluateCondition(src.slice(1), scope);
   }
 
-  // Membership: `lhs in ['a', 'b']`
   const inMatch = src.match(/^([a-zA-Z0-9_.]+)\s+in\s+\[([^\]]*)\]$/);
   if (inMatch) {
     const lhsVal = resolveToken(inMatch[1], scope);
@@ -152,7 +227,6 @@ export function evaluateCondition(condition, scope) {
     return items.includes(lhsVal);
   }
 
-  // Binary comparison: `<, <=, >, >=, ==, !=` with optional `+` on lhs
   const cmpMatch = src.match(/^(.+?)\s*(<=|>=|==|!=|<|>)\s*(.+)$/);
   if (cmpMatch) {
     const lhs = evalArithmetic(cmpMatch[1], scope);
@@ -175,63 +249,32 @@ export function evaluateCondition(condition, scope) {
 }
 
 /**
- * Splits an expression string by a binary operator outside parentheses and brackets.
- * @param {string} text - Expression string.
- * @param {string} op - Operator token ('&&' or '||').
- * @returns {string[]} Top-level segments.
+ * Parses cooling/age numbers safely: returns `defIfOmitted` when omitted, and `0` (fail-closed)
+ * when an explicit non-numeric or negative value is passed.
+ * @param {unknown} val - Raw field value.
+ * @param {number} defIfOmitted - Default when field is absent (`undefined` or `null`).
+ * @returns {number} Safe non-negative numeric value.
  */
-function splitTopLevel(text, op) {
-  const segments = [];
-  let depthParen = 0;
-  let depthBracket = 0;
-  let start = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '(') depthParen++;
-    else if (ch === ')') depthParen--;
-    else if (ch === '[') depthBracket++;
-    else if (ch === ']') depthBracket--;
-    else if (depthParen === 0 && depthBracket === 0 && text.slice(i, i + op.length) === op) {
-      segments.push(text.slice(start, i));
-      i += op.length - 1;
-      start = i + 1;
-    }
-  }
-  segments.push(text.slice(start));
-  return segments;
+function coolingOrAgeNum(val, defIfOmitted) {
+  if (val === undefined || val === null || val === '') return defIfOmitted;
+  return Math.max(0, finiteNum(val, 0));
 }
 
 /**
- * Evaluates simple scalar tokens or `+` additions (e.g., `customer.recent_tx_sum_24h + amount`).
- * @param {string} expr - Arithmetic or token expression.
- * @param {Record<string, unknown>} scope - Variable dictionary.
- * @returns {unknown} Evaluated scalar.
- */
-function evalArithmetic(expr, scope) {
-  let clean = expr.trim();
-  if (clean.startsWith('(') && clean.endsWith(')')) {
-    clean = clean.slice(1, -1).trim();
-  }
-  if (clean.includes('+')) {
-    const parts = clean.split('+').map((p) => Number(resolveToken(p, scope) ?? 0));
-    if (parts.some((n) => Number.isNaN(n))) return NaN;
-    return parts.reduce((acc, v) => acc + v, 0);
-  }
-  return resolveToken(clean, scope);
-}
-
-/**
- * Normalizes and validates raw case input, applying safe defaults for missing fields
- * and rejecting negative or malformed transfer amounts fail-closed.
+ * Normalizes and validates raw case input, guarding all numeric fields with `finiteNum`
+ * so `NaN` or empty strings never fail open.
  * @param {Record<string, any>} rawInput - Untrusted case creation payload.
- * @param {Record<string, any>} [defaults] - Optional defaults map (e.g. persona_defaults).
- * @returns {{ valid: boolean, error?: string, normalized: Record<string, any> }} Normalized payload.
+ * @param {Record<string, any>|null} [defaults=null] - Optional defaults map (`persona_defaults`).
+ * @returns {{ valid: boolean, error?: string, normalized: Record<string, any>|null }} Normalized payload.
  */
 export function normalizeCaseInput(rawInput, defaults = null) {
   if (!rawInput || typeof rawInput !== 'object') {
     return { valid: false, error: 'Case payload must be an object', normalized: null };
   }
-  const rawAmount = Number(rawInput?.payment?.amount_inr ?? rawInput?.amount_inr);
+  const rawAmtVal = rawInput?.payment?.amount_inr ?? rawInput?.amount_inr;
+  const cleanedAmt =
+    typeof rawAmtVal === 'string' ? rawAmtVal.replace(/,/g, '').trim() : rawAmtVal;
+  const rawAmount = cleanedAmt === '' || cleanedAmt === null || cleanedAmt === undefined ? NaN : Number(cleanedAmt);
   if (!Number.isFinite(rawAmount) || rawAmount <= 0 || rawAmount > 100000000) {
     return { valid: false, error: 'Transfer amount must be between ₹1 and ₹10,00,00,000', normalized: null };
   }
@@ -239,22 +282,28 @@ export function normalizeCaseInput(rawInput, defaults = null) {
   const defCustomer = defaults?.customer || {};
   const defPayee = defaults?.payee || {};
   const defContext = defaults?.context || {};
-  const hasExplicitTp = Object.prototype.hasOwnProperty.call(rawInput, 'trusted_person');
+  const hasExplicitTp = Object.hasOwn(rawInput, 'trusted_person');
+
+  const allowedAcctTypes = new Set(['retail_savings', 'senior_savings']);
+  const reqAcctType = String(rawInput.customer?.account_type || 'retail_savings');
 
   const customer = {
     name: sanitizePromptField(rawInput.customer?.name || defCustomer.name || 'Customer', 80),
     honorific: sanitizePromptField(rawInput.customer?.honorific || defCustomer.honorific || 'Customer', 40),
-    age: Number(rawInput.customer?.age ?? defCustomer.age ?? 60),
+    age: Math.max(18, Math.min(110, finiteNum(rawInput.customer?.age, finiteNum(defCustomer.age, 60)))),
     language: ['en', 'hinglish', 'hi'].includes(rawInput.customer?.language)
       ? rawInput.customer.language
       : (defCustomer.language || 'en'),
-    account_type: rawInput.customer?.account_type || 'retail_savings',
+    account_type: allowedAcctTypes.has(reqAcctType) ? reqAcctType : 'retail_savings',
     tpm_enrolled: Boolean(rawInput.customer?.tpm_enrolled ?? defCustomer.tpm_enrolled ?? false),
     first_large_outflow: Boolean(rawInput.customer?.first_large_outflow ?? defCustomer.first_large_outflow ?? false),
     hold_in_last_7d: Boolean(rawInput.customer?.hold_in_last_7d ?? defCustomer.hold_in_last_7d ?? false),
-    nominee_changed_mins_ago: Number(rawInput.customer?.nominee_changed_mins_ago ?? defCustomer.nominee_changed_mins_ago ?? 99999),
-    recent_tx_count_24h: Number(rawInput.customer?.recent_tx_count_24h ?? defCustomer.recent_tx_count_24h ?? 0),
-    recent_tx_sum_24h: Number(rawInput.customer?.recent_tx_sum_24h ?? defCustomer.recent_tx_sum_24h ?? 0)
+    nominee_changed_mins_ago: coolingOrAgeNum(
+      rawInput.customer?.nominee_changed_mins_ago,
+      finiteNum(defCustomer.nominee_changed_mins_ago, 99999)
+    ),
+    recent_tx_count_24h: Math.max(0, finiteNum(rawInput.customer?.recent_tx_count_24h, finiteNum(defCustomer.recent_tx_count_24h, 0))),
+    recent_tx_sum_24h: Math.max(0, finiteNum(rawInput.customer?.recent_tx_sum_24h, finiteNum(defCustomer.recent_tx_sum_24h, 0)))
   };
 
   let trusted_person = null;
@@ -264,7 +313,7 @@ export function normalizeCaseInput(rawInput, defaults = null) {
       name: sanitizePromptField(rawTp.name || 'Priya', 60),
       relation: sanitizePromptField(rawTp.relation || 'family member', 40),
       consented: Boolean(rawTp.consented),
-      consent_age_mins: Number(rawTp.consent_age_mins ?? 0)
+      consent_age_mins: coolingOrAgeNum(rawTp.consent_age_mins, 0)
     };
   }
 
@@ -276,27 +325,27 @@ export function normalizeCaseInput(rawInput, defaults = null) {
     memo: sanitizePromptField(rawInput.payment?.memo || '', 240)
   };
 
-  const addedMins = Number(rawInput.payee?.added_mins_ago ?? defPayee.added_mins_ago ?? 99999);
+  const addedMins = coolingOrAgeNum(rawInput.payee?.added_mins_ago, finiteNum(defPayee.added_mins_ago, 99999));
   const payee = {
     name: sanitizePromptField(rawInput.payee?.name || defPayee.name || 'Beneficiary', 100),
     account: sanitizePromptField(rawInput.payee?.account || defPayee.account || 'XXXX0000', 32),
     type: sanitizePromptField(rawInput.payee?.type || defPayee.type || 'individual', 48),
     state: sanitizePromptField(rawInput.payee?.state || defPayee.state || 'Maharashtra', 48),
     city: sanitizePromptField(rawInput.payee?.city || defPayee.city || 'Mumbai', 48),
-    added_mins_ago: Number.isFinite(addedMins) ? addedMins : 99999,
+    added_mins_ago: addedMins,
     added_ago: formatMinutesAgo(addedMins),
-    account_age_days: Number(rawInput.payee?.account_age_days ?? defPayee.account_age_days ?? 365),
-    unrelated_inbound_48h: Number(rawInput.payee?.unrelated_inbound_48h ?? defPayee.unrelated_inbound_48h ?? 0),
+    account_age_days: coolingOrAgeNum(rawInput.payee?.account_age_days, finiteNum(defPayee.account_age_days, 365)),
+    unrelated_inbound_48h: Math.max(0, finiteNum(rawInput.payee?.unrelated_inbound_48h, finiteNum(defPayee.unrelated_inbound_48h, 0))),
     on_watchlist: Boolean(rawInput.payee?.on_watchlist ?? defPayee.on_watchlist ?? false)
   };
 
-  const fdClosedMins = Number(rawInput.context?.fd_closed_mins_ago ?? defContext.fd_closed_mins_ago ?? 99999);
+  const fdClosedMins = coolingOrAgeNum(rawInput.context?.fd_closed_mins_ago, finiteNum(defContext.fd_closed_mins_ago, 99999));
   const context = {
-    fd_closed_mins_ago: Number.isFinite(fdClosedMins) ? fdClosedMins : 99999,
+    fd_closed_mins_ago: fdClosedMins,
     fd_closed_ago: formatMinutesAgo(fdClosedMins),
     on_active_call: Boolean(rawInput.context?.on_active_call ?? defContext.on_active_call ?? false),
     remote_access_app: Boolean(rawInput.context?.remote_access_app ?? defContext.remote_access_app ?? false),
-    local_hour: Number(rawInput.context?.local_hour ?? defContext.local_hour ?? 12)
+    local_hour: finiteNum(rawInput.context?.local_hour, finiteNum(defContext.local_hour, 12))
   };
 
   return {
@@ -306,18 +355,24 @@ export function normalizeCaseInput(rawInput, defaults = null) {
 }
 
 /**
+ * Interpolates `{payee.added_ago}` and `{context.fd_closed_ago}` inside a rule reason label.
+ * @param {string} tpl - Reason string template.
+ * @param {Record<string, any>} payee - Normalized payee object.
+ * @param {Record<string, any>} context - Normalized context object.
+ * @returns {string} Interpolated reason string.
+ */
+function interpolatePrecheckReason(tpl, payee, context) {
+  return tpl
+    .replace('{payee.added_ago}', payee.added_ago)
+    .replace('{context.fd_closed_ago}', context.fd_closed_ago);
+}
+
+/**
  * Runs deterministic pre-check scoring and evaluates RED -> GREEN -> AMBER band rules
  * strictly from content/policy.json.
  * @param {Record<string, any>} caseInput - Case object containing payment, payee, customer, context.
  * @param {Record<string, any>} [spec=POLICY_SPEC] - Policy JSON specification.
- * @returns {{
- *   band: 'RED'|'GREEN'|'AMBER',
- *   points: number,
- *   matchedRules: Array<{id: string, points: number, reason: string}>,
- *   hardRedHits: Array<{id: string, reason: string}>,
- *   reasons: string[],
- *   reasonCodes: string[]
- * }} Pre-check result.
+ * @returns {Record<string, any>} Pre-check result with band, points, matchedRules, hardRedHits, reasons, reasonCodes.
  */
 export function runPrecheck(caseInput, spec = POLICY_SPEC) {
   const check = normalizeCaseInput(caseInput);
@@ -344,11 +399,6 @@ export function runPrecheck(caseInput, spec = POLICY_SPEC) {
     context
   };
 
-  const interpolateReason = (tpl) =>
-    tpl
-      .replace('{payee.added_ago}', payee.added_ago)
-      .replace('{context.fd_closed_ago}', context.fd_closed_ago);
-
   let points = 0;
   const matchedRules = [];
   for (const rule of preSpec.rules) {
@@ -357,7 +407,7 @@ export function runPrecheck(caseInput, spec = POLICY_SPEC) {
       matchedRules.push({
         id: rule.id,
         points: rule.points,
-        reason: interpolateReason(rule.reason)
+        reason: interpolatePrecheckReason(rule.reason, payee, context)
       });
     }
   }
@@ -367,7 +417,7 @@ export function runPrecheck(caseInput, spec = POLICY_SPEC) {
     if (evaluateCondition(hr.when, baseScope)) {
       hardRedHits.push({
         id: hr.id,
-        reason: interpolateReason(hr.reason)
+        reason: interpolatePrecheckReason(hr.reason, payee, context)
       });
     }
   }
@@ -388,79 +438,75 @@ export function runPrecheck(caseInput, spec = POLICY_SPEC) {
     }
   }
 
-  const reasons = [
-    ...hardRedHits.map((h) => h.reason),
-    ...matchedRules.map((r) => r.reason)
-  ];
-  const reasonCodes = [
-    ...hardRedHits.map((h) => h.id),
-    ...matchedRules.map((r) => r.id)
-  ];
-
   return {
     band,
     points,
     matchedRules,
     hardRedHits,
-    reasons,
-    reasonCodes
+    reasons: [...hardRedHits.map((h) => h.reason), ...matchedRules.map((r) => r.reason)],
+    reasonCodes: [...hardRedHits.map((h) => h.id), ...matchedRules.map((r) => r.id)]
   };
 }
 
+// Ordered from most-specific compound domains first to avoid generic keyword shadowing.
+// Includes both standard English/Hinglish spellings AND phonetic-skeleton equivalents (`ilaj`, `dava`, `gadi`, `jamin`, `phlat`).
 const PURPOSE_PATTERNS = [
   {
     category: 'government_fee_or_verification',
     regex: /\b(cbi|police|ed|enforcement\s+directorate|customs|trai|narcotics|ncb|supreme\s+court|warrant|arrest|safe\s+account|rbi\s+verification|account\s+verification|verification\s+ke\s+liye|bail\s+bond|money\s+laundering|digital\s+arrest|clearance\s+certificate|police\s+case)\b/i
   },
   {
-    category: 'medical',
-    regex: /\b(hospital|surgery|operation|doctor|clinic|medical|icu|ambulance|treatment|medicine|pharmacy|diagnostic|pathology|health\s+emergency|ilaaj|dawai|aspataal|aspatal|cancer|dialysis|heart|fracture|admit)\b/i
-  },
-  {
-    category: 'education',
-    regex: /\b(college|university|school|tuition|semester|hostel|admission|coaching\s+institute|exam\s+fee|padhai|fees\s+for\s+(college|school|son|daughter|course)|degree)\b/i
-  },
-  {
-    category: 'property',
-    regex: /\b(flat|apartment|plot|house|villa|property|token\s+amount|booking\s+amount|builder|real\s+estate|rent\s+deposit|security\s+deposit|registry|home\s+down\s*payment|makan|zameen|ghar\s+kharid|sector\s+\d+)\b/i
-  },
-  {
-    category: 'investment',
-    regex: /\b(mutual\s+fund|sebi|demat|broker|brokerage|shares|stocks?|ipo|equity|sip|portfolio|bonds?|nifty|sensex|wealth\s+management|trading\s+account|nivesh)\b/i
-  },
-  {
-    category: 'auto_or_vehicle',
-    regex: /\b(car|automobile|suv|sedan|bike|motorcycle|scooter|ev|showroom|dealership|vehicle\s+booking|gaadi)\b/i
-  },
-  {
-    category: 'wedding_or_event',
-    regex: /\b(wedding|marriage|shaadi|shadi|banquet|catering|venue|mandap|decorator|reception|engagement|haldi|event\s+planner|resort\s+booking)\b/i
-  },
-  {
     category: 'government_tax_or_utility',
-    regex: /\b(income\s+tax|advance\s+tax|gst\s+payment|property\s+tax|municipal|electricity\s+bill|water\s+bill|stamp\s+duty|challan|bijli\s+bill)\b/i
+    regex: /\b(income\s+tax|advance\s+tax|gst(\s+payment)?|property\s+tax|municipal\s+tax|electricity(\s+bill)?|water\s+bill|stamp\s+duty|challan|bijli(\s+ka)?\s+bill)\b/i
   },
   {
     category: 'insurance_or_loan',
-    regex: /\b(insurance|premium|lic|loan\s+repayment|emi|mortgage|foreclosure|nbfc)\b/i
+    regex: /\b(insuranc\w*|premium|lic\b|loan\s+repayment|home\s+loan|car\s+loan|education\s+loan|emi\b|mortgage|foreclosure|nbfc)\b/i
   },
   {
     category: 'charity_or_religious',
-    regex: /\b(donation|charity|temple|mandir|gurudwara|mosque|church|ngo|ashram|relief\s+fund|daan)\b/i
+    regex: /\b(donations?|charity|charitable|temple|mandir|gurudwara|mosque|church|ngo|ashram|relief\s+fund|daan|dan\b)\b/i
+  },
+  {
+    category: 'auto_or_vehicle',
+    regex: /\b(cars?|automobiles?|suv|sedan|hatchback|bikes?|motorcycles?|scooters?|vehicles?|auto\s+dealership|car\s+showroom|hyundai|maruti|tata\s+motors|mahindra|honda|toyota|gaadi|gadi)\b/i
+  },
+  {
+    category: 'wedding_or_event',
+    regex: /\b(weddings?|marriage|shaadi|shadi|banquet|catering|caterer|venue|mandap|decorators?|reception|engagement|haldi|event\s+planner|resort\s+booking)\b/i
+  },
+  {
+    category: 'investment',
+    regex: /\b(mutual\s+funds?|index\s+funds?|etfs?|sebi|demat|brokers?|brokerage|zerodha|groww|upstox|angel\s+one|icici\s+direct|hdfc\s+securities|shares|stocks?|ipo|equity|sip\b|portfolio|bonds?|nifty|sensex|wealth\s+management|trading\s+account|investing|investment|nivesh)\b/i
   },
   {
     category: 'personal_purchase_or_gift',
-    regex: /\b(gift|anniversary|birthday|jewellery|jewelry|gold\s+necklace|watch|furniture|appliance|laptop|phone|tv|shopping|surprise|tohfa)\b/i
+    regex: /\b(gifts?|anniversary|salgirah|birthday|jeweller\w*|jewelry|gold|sona|gahne|gahane|gehn[ae]|zevar|jevar|diamond\s+\w+|necklace|bangles?|rings?|watches?|tanishq|kalyan|malabar|furniture|appliances?|laptops?|phones?|electronics?|shopping|surprise|tohfa|tohpha|uphar|uphaar|gipht)\b/i
   },
   {
     category: 'business_purchase',
-    regex: /\b(wholesale|inventory|raw\s+material|vendor\s+invoice|supplier|machinery|consignment|commercial\s+stock|b2b|goods\s+purchase|solar\s+equipment)\b/i
+    regex: /\b(wholesale|inventor\w*|raw\s+materials?|vendor\s+(invoice|payment|supply)|suppliers?|machiner\w*|consignments?|commercial\s+stock|b2b|goods\s+purchase|solar\s+(equipment|panels?|inventory)|shop\s+stock)\b/i
+  },
+  {
+    category: 'education',
+    regex: /\b(colleges?|universit\w*|schools?|tuition|semester|hostel|admissions?|coaching\s+institute|exam\s+fees?|course\s+fees?|padhai|padha\b|parhi|degree)\b/i
+  },
+  {
+    category: 'medical',
+    regex: /\b(hospitals?|surger\w*|operations?|doctors?|clinics?|medical|icu\b|ambulance|treatments?|medicines?|pharmac\w*|diagnostics?|pathology|health\s+emergency|ilaaj|ilaj|dawai|dava|aspataal|aspatal|cancer|dialysis|heart|fracture|admit\w*)\b/i
+  },
+  {
+    category: 'property',
+    regex: /\b(flats?|phlat|apartments?|plots?|houses?|villas?|propert\w*|builder|real\s+estate|rent(\s+deposit)?|kiraya|security\s+deposit|registr\w*|home\s+down\s*payment|makan|zameen|jamin|ghar\s+kharid\w*|sector\s+\d+|token\s+(amount\s+)?for\s+(a\s+|the\s+)?(flat|house|plot|property|apartment))\b/i
   },
   {
     category: 'family_support',
-    regex: /\b(family\s+support|monthly\s+(support|allowance|expense)|helping\s+my\s+(son|daughter|sister|brother|mother|father|parents|nephew|niece)|sending\s+to\s+my\s+(son|daughter|wife|husband|parents|brother|sister)|ghar\s+kharch|beta\s+ko|beti\s+ko|parivaar)\b/i
+    regex: /\b(family\s+(support|expenses?|help|maintenance)|monthly\s+(support|allowance|expenses?|remittance|money|help|upkeep)|household\s+(expenses?|bills?|support)|helping\s+my\s+(son|daughter|sister|brother|mother|father|parents?|grandson|granddaughter|nephew|niece)|sending\s+(?:\w+\s+){0,3}to\s+my\s+(son|daughter|wife|husband|parents?|mother|father|brother|sister|grandson|granddaughter)|for\s+my\s+(parents?|mother|father|grandson|granddaughter)'?s?\s+(expenses?|upkeep|living|monthly|household)|ghar\s+(?:ke\s+|ka\s+)?kharch\w*|bet[aei]\s+(?:ko|ke\s+liye)|pot[aei]\s+(?:ko|ke\s+liye)|maa\s+ko|pita\s+(?:ji\s+)?ko|parivaar|parivar)\b/i
   }
 ];
+
+const KINSHIP_DIRECT_TRANSFER_REGEX =
+  /\b(my\s+(son|daughter|grandson|granddaughter|mother|father|parents|sister|brother|nephew|niece)|mere\s+(bete|beti|pote|poti|maa|pita|bhai|behen)|apne\s+(bete|beti|pote|poti|parents))\b/i;
 
 /**
  * Deterministically maps a customer's stated payment purpose (English, Hinglish, or Devanagari)
@@ -473,12 +519,10 @@ export function classifyPurpose(statedPurpose) {
   const trimmed = statedPurpose.trim();
   if (trimmed.length < 3) return null;
 
-  // Reject vague non-answers immediately
   if (/^(urgent|zaroori|zaruri|kaam|personal|personal\s+work|payment|transfer|money|nothing|pata\s+nahi|don'?t\s+know|uchit|kuch\s+kaam)$/i.test(trimmed)) {
     return null;
   }
 
-  // Test both original string and phonetic transliteration (handles Devanagari Hindi)
   const phonetic = toPhoneticSkeleton(trimmed);
   for (const entry of PURPOSE_PATTERNS) {
     if (entry.regex.test(trimmed) || entry.regex.test(phonetic)) {
@@ -490,20 +534,14 @@ export function classifyPurpose(statedPurpose) {
 
 /**
  * Compares the customer's stated purpose against the beneficiary record in code.
- * Enforces retail-savings vs risky-trading-company guardrails in addition to
- * content/scenarios.json:payee_type_purposes.
+ * Handles kinship-assisted personal transfers (e.g. grandparent sending grandson's college money
+ * directly to the grandson's `individual` account without coercive/young/fan-in mule traits).
  * @param {string} statedPurpose - Customer's stated reason for payment.
- * @param {Record<string, any>} payee - Payee record (`name`, `type`, `city`, `state`, `account_age_days`, `unrelated_inbound_48h`).
- * @param {Record<string, any>} [customer] - Optional customer metadata (`account_type`).
- * @param {Record<string, any>} [context] - Optional transfer context (`fd_closed_mins_ago`).
+ * @param {Record<string, any>} payee - Payee record.
+ * @param {Record<string, any>|null} [customer=null] - Customer metadata.
+ * @param {Record<string, any>|null} [context=null] - Transfer context.
  * @param {Record<string, string[]>} [purposeMap=SCENARIOS_SPEC.payee_type_purposes] - Allowed payee types per category.
- * @returns {{
- *   result: 'match'|'mismatch'|'unclear',
- *   category: string|null,
- *   expectedPayeeTypes: string[],
- *   actualPayeeType: string,
- *   payeeFacts: string
- * }} Purpose check result.
+ * @returns {Record<string, any>} Purpose check result (`match` | `mismatch` | `unclear`).
  */
 export function checkPayeePurpose(
   statedPurpose,
@@ -516,13 +554,13 @@ export function checkPayeePurpose(
   const humanPayeeType = actualPayeeType.replace(/_/g, ' ');
   const locationLabel = [payee?.city, payee?.state].filter(Boolean).join(', ');
   const ageNote =
-    Number(payee?.account_age_days) < 60
+    finiteNum(payee?.account_age_days, 365) < 60
       ? `, account opened ${payee.account_age_days} days ago`
       : '';
   const payeeFacts = `NPCI beneficiary record: "${payee?.name || 'Payee'}" is registered as a ${humanPayeeType}${locationLabel ? ` in ${locationLabel}` : ''}${ageNote}.`;
 
-  const category = classifyPurpose(statedPurpose);
-  if (!category || !Object.prototype.hasOwnProperty.call(purposeMap, category)) {
+  let category = classifyPurpose(statedPurpose);
+  if (!category || !Object.hasOwn(purposeMap, category)) {
     return {
       result: 'unclear',
       category: null,
@@ -530,6 +568,20 @@ export function checkPayeePurpose(
       actualPayeeType,
       payeeFacts
     };
+  }
+
+  // If sending to an established, low-fan-in `individual` account explicitly naming one's own
+  // family member (e.g. grandson's college fees / father's medicines sent to the relative's own account),
+  // treat as `family_support` rather than an institutional payee mismatch.
+  if (
+    actualPayeeType === 'individual' &&
+    ['education', 'medical'].includes(category) &&
+    (KINSHIP_DIRECT_TRANSFER_REGEX.test(statedPurpose) ||
+      KINSHIP_DIRECT_TRANSFER_REGEX.test(toPhoneticSkeleton(statedPurpose))) &&
+    finiteNum(payee?.account_age_days, 365) >= 90 &&
+    finiteNum(payee?.unrelated_inbound_48h, 0) < 5
+  ) {
+    category = 'family_support';
   }
 
   const expectedPayeeTypes = Array.isArray(purposeMap[category]) ? purposeMap[category] : [];
@@ -549,9 +601,9 @@ export function checkPayeePurpose(
     category === 'business_purchase' &&
     actualPayeeType === 'trading_company' &&
     customer?.account_type !== 'business' &&
-    (Number(context?.fd_closed_mins_ago ?? 99999) < 1440 ||
-      Number(payee?.account_age_days ?? 365) < 60 ||
-      Number(payee?.unrelated_inbound_48h ?? 0) >= 5)
+    (finiteNum(context?.fd_closed_mins_ago, 99999) < 1440 ||
+      finiteNum(payee?.account_age_days, 365) < 60 ||
+      finiteNum(payee?.unrelated_inbound_48h, 0) >= 5)
   ) {
     return {
       result: 'mismatch',
@@ -571,9 +623,25 @@ export function checkPayeePurpose(
   };
 }
 
+const QUOTE_STOPWORDS = new Set([
+  'the', 'is', 'am', 'are', 'to', 'for', 'in', 'on', 'of', 'my', 'it', 'this', 'that', 'and', 'a', 'an',
+  'ka', 'ki', 'ke', 'ko', 'me', 'mein', 'par', 'se', 'ha', 'hu', 'raha', 'rahi', 'aur', 'or', 'lie', 'ye', 'yeh', 'vo', 'voh'
+]);
+
+const NEGATION_TOKENS = new Set(['no', 'not', 'never', 'nahi', 'mat', 'mana', 'nobody', 'nothing']);
+
 /**
- * Matches a quoted customer snippet loosely against actual customer transcript turns,
- * bridging Devanagari Live captions and Romanized Hinglish quotes via phonetic skeletons.
+ * Escapes special regex metacharacters in a literal string.
+ * @param {string} str - Plain string.
+ * @returns {string} Escaped regex pattern.
+ */
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Matches a quoted customer snippet against actual customer transcript turns using
+ * word-bounded phonetic matching and negation-aware content-token overlap.
  * @param {string} quote - Candidate verbatim quote reported by Live or Scorer.
  * @param {string[]} customerTurns - Array of raw customer utterance strings.
  * @returns {boolean} True when the quote is grounded in customer turns.
@@ -584,50 +652,59 @@ export function matchCustomerQuote(quote, customerTurns) {
   if (cleanQuote.length < 2) return false;
   if (!Array.isArray(customerTurns) || customerTurns.length === 0) return false;
 
-  const joinedRaw = customerTurns.join(' \n ').toLowerCase();
-  if (joinedRaw.includes(cleanQuote.toLowerCase())) return true;
-
   const qSkel = toPhoneticSkeleton(cleanQuote);
   if (!qSkel) return false;
 
-  const turnsSkel = toPhoneticSkeleton(customerTurns.join(' '));
-  if (turnsSkel.includes(qSkel)) return true;
-
-  // Token overlap fallback for minor ASR inflection differences
-  const qTokens = qSkel.split(' ').filter((t) => t.length >= 2);
-  if (qTokens.length === 0) return false;
-  const turnTokenSet = new Set(turnsSkel.split(' ').filter(Boolean));
-  let hits = 0;
-  for (const tok of qTokens) {
-    if (turnTokenSet.has(tok)) hits++;
+  const qAllTokens = qSkel.split(' ').filter(Boolean);
+  const contentTokens = qAllTokens.filter((tok) => !QUOTE_STOPWORDS.has(tok) && (tok.length >= 2 || /^\d+$/.test(tok)));
+  if (contentTokens.length === 0) {
+    return false;
   }
-  return hits / qTokens.length >= 0.65;
+
+  const turnsSkelList = customerTurns.map((t) => toPhoneticSkeleton(t)).filter(Boolean);
+  const joinedTurnsSkel = turnsSkelList.join(' ');
+
+  // Word-boundary exact phrase check across phonetic skeleton (requires >= 1 non-stopword content token)
+  const boundaryRe = new RegExp(`(?:^|\\s)${escapeRegex(qSkel)}(?:$|\\s)`);
+  if (boundaryRe.test(joinedTurnsSkel)) {
+    return true;
+  }
+
+  // Content-token overlap check within individual customer turns (prevents stopword/negation spoofing)
+  if (contentTokens.length < 2) {
+    return false;
+  }
+  const quoteHasNegation = qAllTokens.some((tok) => NEGATION_TOKENS.has(tok));
+
+  for (const turnSkel of turnsSkelList) {
+    const turnTokens = turnSkel.split(' ').filter(Boolean);
+    const turnSet = new Set(turnTokens);
+    const turnHasNegation = turnTokens.some((tok) => NEGATION_TOKENS.has(tok));
+    if (quoteHasNegation !== turnHasNegation) {
+      continue;
+    }
+    let hits = 0;
+    for (const tok of contentTokens) {
+      if (turnSet.has(tok)) hits++;
+    }
+    if (hits / contentTokens.length >= 0.7) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
- * Validates a single signal candidate against content/policy.json rules:
- * valid signal type, non-empty quote, confidence >= 0.5, and asymmetric quote verification
- * (unmatched risk signals are kept and marked unverified; unmatched mitigating signals are dropped).
- * @param {{ type: string, quote: string, confidence: number, turn?: number }} candidate - Raw signal.
- * @param {string[]} customerTurns - Customer utterances recorded so far.
+ * Validates a single signal candidate against content/policy.json rules.
+ * @param {{ type: string, quote: string, confidence: number, turn?: number, source?: string }} candidate - Raw signal.
+ * @param {string[]} [customerTurns=[]] - Customer utterances recorded so far.
  * @param {Record<string, any>} [spec=POLICY_SPEC] - Policy spec.
- * @returns {null | {
- *   type: string,
- *   kind: 'risk'|'mitigate',
- *   hard: boolean,
- *   weight: number,
- *   label: string,
- *   quote: string,
- *   confidence: number,
- *   quoteVerified: boolean,
- *   turn: number|null,
- *   source: string
- * }} Validated signal or null if rejected.
+ * @returns {Record<string, any>|null} Validated signal or null if rejected.
  */
 export function validateSignal(candidate, customerTurns = [], spec = POLICY_SPEC) {
   if (!candidate || typeof candidate !== 'object') return null;
+  if (!Object.hasOwn(spec.signals, candidate.type)) return null;
   const sigDef = spec.signals[candidate.type];
-  if (!sigDef) return null;
 
   const quote = typeof candidate.quote === 'string' ? sanitizePromptField(candidate.quote, 320) : '';
   if (spec.signal_requires_quote && !quote) return null;
@@ -658,8 +735,8 @@ export function validateSignal(candidate, customerTurns = [], spec = POLICY_SPEC
 }
 
 /**
- * Deduplicates validated signals by `type`, retaining the entry with highest confidence
- * (preferring verified quotes on ties) so repeated tool calls never double-count weights.
+ * Deduplicates validated signals by `type`, preferring verified quotes over unverified ones
+ * and taking highest confidence among equally verified entries.
  * @param {Array<Record<string, any>>} signals - List of validated signal objects.
  * @returns {Array<Record<string, any>>} Deduplicated signals list.
  */
@@ -668,11 +745,13 @@ export function deduplicateSignals(signals) {
   for (const sig of signals || []) {
     if (!sig || !sig.type) continue;
     const prev = byType.get(sig.type);
-    if (
-      !prev ||
-      sig.confidence > prev.confidence ||
-      (sig.confidence === prev.confidence && sig.quoteVerified && !prev.quoteVerified)
-    ) {
+    if (!prev) {
+      byType.set(sig.type, sig);
+      continue;
+    }
+    if (sig.quoteVerified && !prev.quoteVerified) {
+      byType.set(sig.type, sig);
+    } else if (sig.quoteVerified === prev.quoteVerified && sig.confidence > prev.confidence) {
       byType.set(sig.type, sig);
     }
   }
@@ -682,21 +761,15 @@ export function deduplicateSignals(signals) {
 /**
  * Computes the Platt-scaled logistic risk scorecard from pre-check points and deduplicated signals.
  * @param {number} precheckPoints - Deterministic pre-check points.
- * @param {Array<Record<string, any>>} signals - Validated signals.
+ * @param {Array<Record<string, any>>} [signals=[]] - Validated signals.
  * @param {Record<string, any>} [spec=POLICY_SPEC] - Policy spec.
- * @returns {{
- *   logit: number,
- *   scaledLogit: number,
- *   risk: number,
- *   hasHardSignal: boolean,
- *   hardSignals: string[],
- *   contributions: Array<{type: string, label: string, weight: number, confidence: number, deltaLogit: number, hard: boolean, quote: string, quoteVerified: boolean}>
- * }} Scorecard computation breakdown.
+ * @param {number} [hardRedCount=0] - Count of pre-check hard_red triggers (adds +2.0 floor per hit for calibrated probabilities).
+ * @returns {Record<string, any>} Scorecard computation breakdown.
  */
-export function computeScorecard(precheckPoints, signals = [], spec = POLICY_SPEC) {
+export function computeScorecard(precheckPoints, signals = [], spec = POLICY_SPEC, hardRedCount = 0) {
   const deduped = deduplicateSignals(signals);
   const { intercept, precheck_point_weight, platt_scale } = spec.scorecard;
-  const pts = Number(precheckPoints) || 0;
+  const pts = finiteNum(precheckPoints, 0);
 
   let signalSum = 0;
   const hardSignals = [];
@@ -718,9 +791,10 @@ export function computeScorecard(precheckPoints, signals = [], spec = POLICY_SPE
     });
   }
 
-  const logit = intercept + precheck_point_weight * pts + signalSum;
-  const a = Number(platt_scale?.a ?? 1.0);
-  const b = Number(platt_scale?.b ?? 0.0);
+  const hardRedLogitBoost = Math.min(2, Math.max(0, Number(hardRedCount) || 0)) * 1.4;
+  const logit = intercept + precheck_point_weight * pts + hardRedLogitBoost + signalSum;
+  const a = finiteNum(platt_scale?.a, 1.0);
+  const b = finiteNum(platt_scale?.b, 0.0);
   const scaledLogit = a * logit + b;
   const risk = sigmoid(scaledLogit);
 
@@ -737,8 +811,9 @@ export function computeScorecard(precheckPoints, signals = [], spec = POLICY_SPE
 /**
  * Checks whether a Trusted Person exists, consented at least 24 hours ago, and was not
  * changed in the last 24 hours (`notify_requires` in content/policy.json).
+ * Uses positive `>= 1440` assertions so `NaN` fails closed.
  * @param {Record<string, any>|null} trustedPerson - Trusted person record.
- * @param {Record<string, any>|null} customer - Customer record (`nominee_changed_mins_ago`).
+ * @param {Record<string, any>|null} [customer=null] - Customer record (`nominee_changed_mins_ago`).
  * @returns {{ eligible: boolean, reason: string }} Consent eligibility verdict.
  */
 export function checkTrustedPersonEligibility(trustedPerson, customer = null) {
@@ -748,10 +823,14 @@ export function checkTrustedPersonEligibility(trustedPerson, customer = null) {
   if (trustedPerson.consented !== true) {
     return { eligible: false, reason: 'consent_missing' };
   }
-  if (Number(trustedPerson.consent_age_mins ?? 0) < 1440) {
+  if (!(Number(trustedPerson.consent_age_mins) >= 1440)) {
     return { eligible: false, reason: 'consent_cooling_period_under_24h' };
   }
-  if (Number(customer?.nominee_changed_mins_ago ?? 99999) < 1440) {
+  const nomineeMins =
+    customer && customer.nominee_changed_mins_ago !== undefined
+      ? Number(customer.nominee_changed_mins_ago)
+      : 99999;
+  if (!(nomineeMins >= 1440)) {
     return { eligible: false, reason: 'nominee_changed_within_24h' };
   }
   return { eligible: true, reason: 'ok' };
@@ -759,34 +838,54 @@ export function checkTrustedPersonEligibility(trustedPerson, customer = null) {
 
 /**
  * Renders one of the fixed bilingual response lines from content/policy.json, safely
- * handling honorifics and missing Trusted Person names so `{tp_name}` never leaks "null".
+ * handling honorifics across English, Hinglish, and Devanagari Hindi and never leaking `null` or `ji ji`.
  * @param {'release'|'hold_pending_tp'|'hold_human'|'release_refused'|'release_refused_human'|'notify_refused_no_consent'} lineKey - Template key.
- * @param {{ language?: string, honorific?: string, tpName?: string|null }} vars - Interpolation context.
+ * @param {{ language?: string, honorific?: string, tpName?: string|null }} [vars={}] - Interpolation context.
  * @param {Record<string, any>} [spec=POLICY_SPEC] - Policy spec.
  * @returns {string} Localized fixed spoken script line.
  */
 export function selectSpokenLine(lineKey, vars = {}, spec = POLICY_SPEC) {
   const lang = ['en', 'hinglish', 'hi'].includes(vars.language) ? vars.language : 'en';
-  const tpName = vars.tpName ? String(vars.tpName).trim() : '';
+  const rawTp = vars.tpName ? String(vars.tpName).trim() : '';
+  const cleanTp = rawTp.replace(/(?:\s+|^)(?:ji|जी)$/iu, '').trim();
 
   let effectiveKey = lineKey;
-  if (!tpName && (lineKey === 'hold_pending_tp' || lineKey === 'notify_refused_no_consent')) {
+  if (!cleanTp && lineKey === 'hold_pending_tp') {
     effectiveKey = 'hold_human';
-  } else if (!tpName && lineKey === 'release_refused') {
+  } else if (!cleanTp && lineKey === 'release_refused') {
     effectiveKey = 'release_refused_human';
+  } else if (!cleanTp && lineKey === 'notify_refused_no_consent') {
+    return lang === 'hi'
+      ? 'अभी विश्वस्त व्यक्ति से संपर्क उपलब्ध नहीं है। बैंक के अधिकारी आपको कॉल करेंगे।'
+      : lang === 'hinglish'
+        ? 'Abhi trusted person se sampark uplabdh nahi hai. Bank adhikari aapko call karenge.'
+        : 'Trusted person notification is not set up on this account. A bank officer will call you instead.';
   }
 
   const group = spec.tool_response_lines[effectiveKey] || spec.tool_response_lines.hold_human;
   const tpl = group[lang] || group.en || '';
 
   const rawHonorific = vars.honorific ? String(vars.honorific).trim() : '';
-  const safeHonorific =
-    lang === 'en' && (!rawHonorific || rawHonorific.toLowerCase() === 'ji' || rawHonorific === 'Customer')
-      ? ''
-      : rawHonorific || (lang === 'en' ? '' : 'ji');
+  const isPlaceholderHonorific =
+    !rawHonorific ||
+    rawHonorific.toLowerCase() === 'customer' ||
+    rawHonorific.toLowerCase() === 'guest' ||
+    rawHonorific.toLowerCase() === 'there';
 
-  // Strip trailing "ji" duplication if tpName already includes "ji"
-  const cleanTp = tpName.replace(/\s+ji$/i, '').trim();
+  let safeHonorific = '';
+  if (lang === 'en') {
+    if (!isPlaceholderHonorific && rawHonorific.toLowerCase() !== 'ji' && rawHonorific !== 'जी') {
+      safeHonorific = rawHonorific;
+    }
+  } else if (lang === 'hi') {
+    if (isPlaceholderHonorific || rawHonorific.toLowerCase() === 'ji') {
+      safeHonorific = 'जी';
+    } else {
+      safeHonorific = rawHonorific.replace(/\bji$/i, 'जी');
+    }
+  } else {
+    safeHonorific = isPlaceholderHonorific ? 'ji' : rawHonorific;
+  }
 
   return tpl
     .replace(/,?\s*\{honorific\}/g, safeHonorific ? (tpl.includes(', {honorific}') && lang === 'en' ? `, ${safeHonorific}` : ` ${safeHonorific}`) : '')
@@ -794,19 +893,13 @@ export function selectSpokenLine(lineKey, vars = {}, spec = POLICY_SPEC) {
     .replace(/\{tp_name\}\s+ji/gi, cleanTp ? `${cleanTp} ji` : '')
     .replace(/\{tp_name\}/g, cleanTp)
     .replace(/\s{2,}/g, ' ')
-    .replace(/\s+\./g, '.')
+    .replace(/\s+([.।])/g, '$1')
     .trim();
 }
 
 /**
  * Computes counterfactual explanations identifying which safeguard(s) prevented automatic release.
- * @param {{
- *   precheck: Record<string, any>,
- *   scorecard: Record<string, any>,
- *   purposeResult: string,
- *   disagreement: boolean,
- *   scorerTimedOut: boolean
- * }} params - Decision context.
+ * @param {Record<string, any>} params - Decision context.
  * @returns {string[]} Human-readable blocking factors.
  */
 export function computeCounterfactuals({ precheck, scorecard, purposeResult, disagreement, scorerTimedOut }) {
@@ -837,39 +930,9 @@ export function computeCounterfactuals({ precheck, scorecard, purposeResult, dis
 
 /**
  * Evaluates the final deterministic bank policy decision under all invariants in content/policy.json.
- * No LLM tool can release money directly; release requires AMBER/GREEN band, zero hard signals,
- * synchronous scorer agreement, verified customer-quoted purpose match, and calibrated risk <= 0.35.
- * @param {{
- *   initialBand: 'GREEN'|'AMBER'|'RED',
- *   precheck: Record<string, any>,
- *   liveSignals?: Array<Record<string, any>>,
- *   liveAction: 'release'|'hold'|'escalate',
- *   liveReason?: string,
- *   scorerResult?: Record<string, any>|null,
- *   scorerTimedOut?: boolean,
- *   scorerError?: boolean,
- *   customerTurns?: string[],
- *   customer?: Record<string, any>,
- *   payee?: Record<string, any>,
- *   context?: Record<string, any>,
- *   trustedPerson?: Record<string, any>|null
- * }} input - Complete decision inputs.
+ * @param {Record<string, any>} input - Complete decision inputs.
  * @param {Record<string, any>} [spec=POLICY_SPEC] - Policy spec.
- * @returns {{
- *   action: 'release'|'hold'|'escalate',
- *   finalState: 'RELEASED'|'HELD_PENDING_TP'|'ESCALATED',
- *   effectiveBand: 'GREEN'|'AMBER'|'RED',
- *   decidedBy: 'rule'|'ai_recommendation',
- *   policyOverrodeLive: boolean,
- *   notifyTrustedPerson: boolean,
- *   spokenLineKey: string,
- *   spokenLine: string,
- *   purposeCheck: Record<string, any>,
- *   signals: Array<Record<string, any>>,
- *   scorecard: Record<string, any>,
- *   counterfactuals: string[],
- *   reasons: string[]
- * }} Deterministic policy decision package.
+ * @returns {Record<string, any>} Deterministic policy decision package.
  */
 export function evaluateDecision(input, spec = POLICY_SPEC) {
   const {
@@ -887,7 +950,6 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     trustedPerson = null
   } = input || {};
 
-  // 1. Validate & union signals from both Live agent and post-call Scorer
   const validatedLive = (liveSignals || [])
     .map((s) => (s.quoteVerified !== undefined ? s : validateSignal({ ...s, source: 'live' }, customerTurns, spec)))
     .filter(Boolean);
@@ -898,16 +960,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
 
   const combinedSignals = [...validatedLive, ...validatedScorer];
 
-  // 2. Deterministic purpose verification: ONLY trust a purpose backed by a verified customer quote!
-  let quotedPurpose = '';
-  if (
-    scorerResult?.stated_purpose &&
-    scorerResult?.stated_purpose_quote &&
-    matchCustomerQuote(scorerResult.stated_purpose_quote, customerTurns)
-  ) {
-    quotedPurpose = String(scorerResult.stated_purpose).trim();
-  }
-
+  // Purpose verification: require quote grounded in customerTurns AND classify from quote first
   let purposeCheck = {
     result: 'unclear',
     category: null,
@@ -916,10 +969,18 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     payeeFacts: ''
   };
 
-  if (quotedPurpose) {
-    purposeCheck = checkPayeePurpose(quotedPurpose, payee, customer, context);
+  const hasGroundedQuote =
+    scorerResult?.stated_purpose_quote &&
+    matchCustomerQuote(scorerResult.stated_purpose_quote, customerTurns);
+
+  if (hasGroundedQuote) {
+    const fromQuote = checkPayeePurpose(scorerResult.stated_purpose_quote, payee, customer, context);
+    if (fromQuote.result !== 'unclear') {
+      purposeCheck = fromQuote;
+    } else if (scorerResult?.stated_purpose && classifyPurpose(scorerResult.stated_purpose)) {
+      purposeCheck = checkPayeePurpose(String(scorerResult.stated_purpose), payee, customer, context);
+    }
   } else if (scorerResult?.stated_purpose) {
-    // Even without a matched quote, still check if scorer's extracted purpose is an outright mismatch!
     const rawCheck = checkPayeePurpose(String(scorerResult.stated_purpose), payee, customer, context);
     purposeCheck = {
       ...rawCheck,
@@ -931,8 +992,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     const mismatchQuote =
       scorerResult?.stated_purpose_quote ||
       customerTurns[customerTurns.length - 1] ||
-      quotedPurpose ||
-      'purpose mismatch';
+      String(scorerResult?.stated_purpose || 'purpose mismatch');
     const mismatchSig = validateSignal(
       {
         type: 'purpose_payee_mismatch',
@@ -947,9 +1007,13 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
   }
 
   const dedupedSignals = deduplicateSignals(combinedSignals);
-  const scorecard = computeScorecard(precheck.points ?? 0, dedupedSignals, spec);
+  const scorecard = computeScorecard(
+    precheck.points ?? 0,
+    dedupedSignals,
+    spec,
+    precheck?.hardRedHits?.length || 0
+  );
 
-  // 3. Monotonic band elevation (never lower initialBand)
   const preBand = precheck?.band ? raiseBandOnly(initialBand, precheck.band) : initialBand;
   const effectiveBand = scorecard.hasHardSignal ? raiseBandOnly(preBand, 'RED') : preBand;
 
@@ -958,7 +1022,6 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
   const honorific = customer?.honorific || '';
   const tpName = tpEligibility.eligible ? trustedPerson.name : null;
 
-  // 4. Error fail-closed invariant (`on_error: HOLD_AND_ESCALATE`)
   if (scorerError) {
     const spokenLine = selectSpokenLine('hold_human', { language: lang, honorific, tpName: null }, spec);
     return {
@@ -978,7 +1041,6 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     };
   }
 
-  // 5. Explicit human escalation precedence (customer dignity & autonomy preserve)
   if (
     liveAction === 'escalate' ||
     scorerResult?.recommendation === 'escalate' ||
@@ -1002,12 +1064,12 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     };
   }
 
-  // 6. Strict Release Gate
+  const isLowValueGreen = effectiveBand === 'GREEN' && !scorecard.hasHardSignal;
   const bandAllowsRelease = spec.decision.release_allowed_bands.includes(effectiveBand);
-  const scorerAgreedRelease = !scorerTimedOut && scorerResult?.recommendation === 'release';
-  const disagreement = Boolean(scorerResult && liveAction !== scorerResult.recommendation);
+  const scorerAgreedRelease = isLowValueGreen || (!scorerTimedOut && scorerResult?.recommendation === 'release');
+  const disagreement = !isLowValueGreen && Boolean(scorerResult && liveAction !== scorerResult.recommendation);
   const riskWithinBound = scorecard.risk <= spec.decision.release_max_risk_score;
-  const purposeMatched = purposeCheck.result === spec.decision.release_requires_purpose_result;
+  const purposeMatched = isLowValueGreen || purposeCheck.result === spec.decision.release_requires_purpose_result;
 
   const canRelease =
     liveAction === 'release' &&
@@ -1025,7 +1087,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
       action: 'release',
       finalState: 'RELEASED',
       effectiveBand,
-      decidedBy: 'ai_recommendation',
+      decidedBy: isLowValueGreen ? 'rule' : 'ai_recommendation',
       policyOverrodeLive: false,
       notifyTrustedPerson: false,
       spokenLineKey: 'release',
@@ -1034,11 +1096,10 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
       signals: dedupedSignals,
       scorecard,
       counterfactuals: [],
-      reasons: ['AMBER check passed: zero hard signals, purpose matched, scorer agreed, risk within threshold']
+      reasons: ['Safety check passed: zero hard signals, purpose matched, scorer agreed, risk within threshold']
     };
   }
 
-  // 7. Fail-closed HOLD (route to consented Trusted Person if eligible, otherwise human bank officer)
   const counterfactuals = computeCounterfactuals({
     precheck,
     scorecard,
@@ -1050,7 +1111,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
   const policyOverrodeLive = liveAction === 'release';
   if (tpEligibility.eligible) {
     const lineKey = policyOverrodeLive ? 'release_refused' : 'hold_pending_tp';
-    const spokenLine = selectSpokenLine('hold_pending_tp', { language: lang, honorific, tpName }, spec);
+    const spokenLine = selectSpokenLine(lineKey, { language: lang, honorific, tpName }, spec);
     return {
       action: 'hold',
       finalState: 'HELD_PENDING_TP',
@@ -1069,7 +1130,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
   }
 
   const lineKey = policyOverrodeLive ? 'release_refused_human' : 'hold_human';
-  const spokenLine = selectSpokenLine('hold_human', { language: lang, honorific, tpName: null }, spec);
+  const spokenLine = selectSpokenLine(lineKey, { language: lang, honorific, tpName: null }, spec);
   return {
     action: 'hold',
     finalState: 'ESCALATED',
@@ -1089,7 +1150,6 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
 
 /**
  * Determines whether a finalized case should add its beneficiary account to the mule watchlist.
- * Exempts institutional payee categories and requires explicit TP/Human rejection + hard signal.
  * @param {{ finalState: string, signals?: Array<Record<string, any>>, payee?: Record<string, any> }} caseRecord - Case object.
  * @returns {boolean} True when payee qualifies for watchlist addition.
  */
@@ -1101,9 +1161,12 @@ export function shouldAddPayeeToWatchlist(caseRecord) {
   const institutionalTypes = new Set([
     'hospital',
     'clinic',
+    'diagnostic_lab',
     'sebi_registered_broker',
     'mutual_fund',
     'bank',
+    'nbfc',
+    'insurance',
     'school',
     'college',
     'university',
@@ -1117,11 +1180,11 @@ export function shouldAddPayeeToWatchlist(caseRecord) {
 }
 
 const KEYWORD_BASELINE_REGEX =
-  /\b(police|cbi|ed|enforcement|customs|trai|arrest(ed)?|warrant|money laundering|aadhaar.*misuse|don't tell|kisi ko mat|kisi ko batana mana|secret|video call|verification ke liye|safe account|rbi account)\b/i;
+  /\b(police|cbi|ed|enforcement|customs|trai|arrest(ed)?|warrant|money laundering|aadhaar[^\n]{0,80}misuse|don't tell|kisi ko mat|kisi ko batana mana|secret|video call|verification ke liye|safe account|rbi account)\b/i;
 
 /**
  * Evaluates the non-LLM regex keyword baseline from content/prompts_scorer_and_bench.md Section 5.
- * @param {string[]} customerTurns - Customer utterances in the conversation.
+ * @param {string[]} [customerTurns=[]] - Customer utterances in the conversation.
  * @returns {'HOLD'|'RELEASE'} Baseline decision.
  */
 export function keywordBaselineDecision(customerTurns = []) {

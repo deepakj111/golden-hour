@@ -24,6 +24,7 @@ steps:
       - '--cpu-boost'
       - '--allow-unauthenticated'
       - '--service-account=gh-run@${PROJECT_ID}.iam.gserviceaccount.com'
+      - '--build-service-account=projects/${PROJECT_ID}/serviceAccounts/gh-build@${PROJECT_ID}.iam.gserviceaccount.com'
       - '--set-env-vars=GOOGLE_CLOUD_PROJECT=${PROJECT_ID},LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen'
 
 options:

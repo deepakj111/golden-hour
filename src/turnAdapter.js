@@ -12,11 +12,12 @@ import {
   getCase,
   updateCaseTransactional,
   appendCaseEvent,
-  TERMINAL_STATES
+  HOLD_OR_TERMINAL_STATES
 } from './store.js';
 import {
   buildSystemInstruction,
   getFlashFunctionDeclarations,
+  markConversationStarted,
   appendTranscriptTurn,
   recordCaseUsage,
   executeAgentTool
@@ -27,19 +28,30 @@ import { logGeminiCall, logEvent } from './logger.js';
 const MAX_TOOL_STEPS = 6;
 
 /**
- * Converts persisted case transcript entries into `@google/genai` `Content[]` turns.
- * @param {Array<{ role: string, text: string }>} transcript - Case transcript turns.
+ * Converts persisted case transcript entries into strictly alternating `@google/genai`
+ * `Content[]` turns starting with `role: 'user'` (merging adjacent same-role utterances).
+ * @param {Array<{ role: string, text: string }>} [transcript=[]] - Case transcript turns.
  * @returns {Array<{ role: 'user'|'model', parts: Array<{ text: string }> }>} Gemini content array.
  */
-function buildContentsFromTranscript(transcript = []) {
+export function buildContentsFromTranscript(transcript = []) {
   const contents = [];
   for (const item of transcript) {
     const role = item.role === 'customer' ? 'user' : 'model';
     const text = String(item.text || '').trim();
     if (!text) continue;
-    contents.push({
-      role,
-      parts: [{ text }]
+    if (contents.length > 0 && contents[contents.length - 1].role === role) {
+      contents[contents.length - 1].parts.push({ text });
+    } else {
+      contents.push({
+        role,
+        parts: [{ text }]
+      });
+    }
+  }
+  if (contents.length > 0 && contents[0].role === 'model') {
+    contents.unshift({
+      role: 'user',
+      parts: [{ text: 'Start the pre-debit safety check with your opening greeting and first question.' }]
     });
   }
   return contents;
@@ -55,7 +67,7 @@ function buildContentsFromTranscript(transcript = []) {
 async function failClosedEscalate(caseId, errorMessage) {
   const cur = await getCase(caseId);
   if (!cur) throw new Error(`Case not found: ${caseId}`);
-  if (TERMINAL_STATES.has(cur.state)) {
+  if (HOLD_OR_TERMINAL_STATES.has(cur.state)) {
     return { reply: cur.decision?.spokenLine || '', caseDoc: cur };
   }
 
@@ -81,11 +93,12 @@ async function failClosedEscalate(caseId, errorMessage) {
 
   await appendTranscriptTurn(caseId, 'assistant', spokenLine, { source: 'fail_closed' });
   await appendCaseEvent(caseId, 'FAIL_CLOSED_ESCALATION', { error: errorMessage });
-  return { reply: spokenLine, caseDoc: await getCase(caseId) || updated };
+  return { reply: spokenLine, caseDoc: (await getCase(caseId)) || updated };
 }
 
 /**
  * Runs up to `MAX_TOOL_STEPS` of Flash generation and deterministic tool execution.
+ * Preserves co-tool explanation text and appends deterministic `spokenLine` upon decision.
  * @param {string} caseId - Case identifier.
  * @param {Array<Record<string, any>>} initialContents - Conversation contents array.
  * @param {{ scorerMock?: Function }} [opts={}] - Optional overrides for testing.
@@ -100,7 +113,7 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
   const tools = [{ functionDeclarations: getFlashFunctionDeclarations() }];
   const contents = [...initialContents];
 
-  let finalTextParts = [];
+  const finalTextParts = [];
 
   for (let step = 0; step < MAX_TOOL_STEPS; step++) {
     const stepT0 = Date.now();
@@ -132,14 +145,17 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
       costInr: usage.costInr
     });
 
+    const stepText = String(response.text || '').trim();
+    if (stepText) {
+      finalTextParts.push(stepText);
+    }
+
     const candidateContent = response.candidates?.[0]?.content;
     if (candidateContent) {
       contents.push(candidateContent);
     }
 
     if (functionCalls.length === 0) {
-      const txt = String(response.text || '').trim();
-      if (txt) finalTextParts.push(txt);
       break;
     }
 
@@ -163,17 +179,14 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
       parts: responseParts
     });
 
-    // Once RELEASED is confirmed by policy.js + scorer.js, speak the fixed bank release line directly
     const midCase = await getCase(caseId);
-    if (midCase?.state === 'RELEASED' && midCase.decision?.spokenLine) {
-      finalTextParts.push(midCase.decision.spokenLine);
-      break;
-    }
-    if (
-      midCase &&
-      ['HELD_PENDING_TP', 'ESCALATED'].includes(midCase.state) &&
-      step === MAX_TOOL_STEPS - 1
-    ) {
+    if (midCase && HOLD_OR_TERMINAL_STATES.has(midCase.state)) {
+      if (midCase.decision?.spokenLine) {
+        const joinedSoFar = finalTextParts.join(' ');
+        if (!joinedSoFar.includes(midCase.decision.spokenLine)) {
+          finalTextParts.push(midCase.decision.spokenLine);
+        }
+      }
       break;
     }
   }
@@ -181,13 +194,14 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
   let latestCase = await getCase(caseId);
   let assistantText = finalTextParts.join(' ').trim();
 
-  // Guarantee the deterministic policy spoken line is delivered whenever a decision was reached
   if (
     latestCase?.decision?.spokenLine &&
-    ['RELEASED', 'HELD_PENDING_TP', 'ESCALATED'].includes(latestCase.state) &&
-    !assistantText
+    HOLD_OR_TERMINAL_STATES.has(latestCase.state) &&
+    !assistantText.includes(latestCase.decision.spokenLine)
   ) {
-    assistantText = latestCase.decision.spokenLine;
+    assistantText = assistantText
+      ? `${assistantText} ${latestCase.decision.spokenLine}`
+      : latestCase.decision.spokenLine;
   }
 
   if (!assistantText) {
@@ -239,6 +253,8 @@ export async function startTextConversation(caseId, opts = {}) {
     };
   }
 
+  await markConversationStarted(caseId);
+
   try {
     const seedContents = [
       {
@@ -261,17 +277,14 @@ export async function startTextConversation(caseId, opts = {}) {
  * Processes a customer's typed or cue-card message and returns the assistant's next turn.
  * @param {string} caseId - Case identifier.
  * @param {string} userText - Customer message.
- * @param {{ scorerMock?: Function }} [opts={}] - Optional test overrides.
+ * @param {{ scorerMock?: Function, rawInjectionSource?: string }} [opts={}] - Optional test/injection overrides.
  * @returns {Promise<{ assistantText: string, latencyMs: number, caseDoc: Record<string, any> }>} Turn response.
  */
 export async function handleUserTextTurn(caseId, userText, opts = {}) {
   const current = await getCase(caseId);
   if (!current) throw new Error(`Case not found: ${caseId}`);
 
-  if (
-    TERMINAL_STATES.has(current.state) ||
-    ['HELD_PENDING_TP', 'ESCALATED'].includes(current.state)
-  ) {
+  if (HOLD_OR_TERMINAL_STATES.has(current.state)) {
     return {
       assistantText: current.decision?.spokenLine || 'This transfer check is already complete.',
       latencyMs: 0,
@@ -293,7 +306,10 @@ export async function handleUserTextTurn(caseId, userText, opts = {}) {
     };
   }
 
-  const afterUser = await appendTranscriptTurn(caseId, 'customer', cleanInput, { source: 'text' });
+  const afterUser = await appendTranscriptTurn(caseId, 'customer', cleanInput, {
+    source: 'text',
+    rawInjectionSource: opts.rawInjectionSource || userText
+  });
   const contents = buildContentsFromTranscript(afterUser.transcript);
 
   try {

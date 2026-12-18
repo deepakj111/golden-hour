@@ -11,7 +11,7 @@
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
     "test": "node --test test/*.test.js",
-    "calibrate": "node bench/calibrate.js",
+    "bench:smoke": "node bench/runBench.js --smoke",
     "bench": "node bench/runBench.js"
   },
   "dependencies": {

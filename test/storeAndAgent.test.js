@@ -1,9 +1,9 @@
 /**
  * @file test/storeAndAgent.test.js
- * @description Integration tests for src/store.js, src/agentCore.js, and HTTP endpoints
- * verifying Trusted Person data minimization (zero transcript/FD/balance leakage),
- * single-alert idempotency, double-tap race prevention, 60-minute auto-reject timeout,
- * and session-scoped watchlist isolation.
+ * @description Integration tests for src/store.js, src/agentCore.js, src/turnAdapter.js,
+ * and HTTP endpoints verifying Trusted Person data minimization (zero transcript/FD/balance/caseId
+ * leakage), strict reason-code allowlisting, connect_human alert supersession, path-traversal docId
+ * rejection, transcript role alternation, single-alert idempotency, and 60-minute expiry.
  */
 
 process.env.GOLDEN_HOUR_MEMORY_STORE = '1';
@@ -27,6 +27,7 @@ import {
   appendTranscriptTurn,
   executeAgentTool
 } from '../src/agentCore.js';
+import { buildContentsFromTranscript } from '../src/turnAdapter.js';
 import { buildServer } from '../src/server.js';
 
 const byId = Object.fromEntries(SCENARIOS_SPEC.scenarios.map((s) => [s.id, s]));
@@ -37,6 +38,20 @@ test('Live function declarations merge BLOCKING behavior onto every tool without
   for (const d of decls) {
     assert.equal(d.behavior, 'BLOCKING');
   }
+});
+
+test('buildContentsFromTranscript enforces user-first and strictly alternating roles', () => {
+  const contents = buildContentsFromTranscript([
+    { role: 'assistant', text: 'Namaste Sharma ji.' },
+    { role: 'customer', text: 'Haan bolo.' },
+    { role: 'customer', text: 'Video call chal raha hai.' },
+    { role: 'assistant', text: 'Aapka paisa safe hai.' }
+  ]);
+  assert.equal(contents[0].role, 'user', 'Gemini contents must start with role=user');
+  assert.equal(contents[1].role, 'model');
+  assert.equal(contents[2].role, 'user');
+  assert.equal(contents[2].parts.length, 2, 'Adjacent customer turns merge cleanly');
+  assert.equal(contents[3].role, 'model');
 });
 
 test('system prompt sanitizes untrusted payee names and omits payment.memo', async () => {
@@ -68,7 +83,7 @@ test('system prompt sanitizes untrusted payee names and omits payment.memo', asy
   assert.equal((si.match(/<\/data>/g) || []).length, 1, 'Untrusted </data> breakout must be stripped');
 });
 
-test('Mrs Sharma hold triggers idempotent Trusted Person alert with zero transcript, FD, or balance leakage', async () => {
+test('Mrs Sharma hold triggers idempotent Trusted Person alert with strict allowlisted codes and zero leakage', async () => {
   resetMemoryStoreForTests();
   const norm = normalizeCaseInput(byId.sharma_digital_arrest);
   const precheck = runPrecheck(norm.normalized);
@@ -89,6 +104,11 @@ test('Mrs Sharma hold triggers idempotent Trusted Person alert with zero transcr
     type: 'authority_claim',
     quote: 'CBI officer ne bola hai',
     confidence: 0.95
+  });
+
+  // Attempt to inject arbitrary text and FD reason code into notify_trusted_person
+  await executeAgentTool(c.id, 'notify_trusted_person', {
+    reason_codes: ['authority_claim', 'fd_broken_24h', 'FREE_TEXT_LEAK_ATTEMPT']
   });
 
   const rec = await executeAgentTool(
@@ -123,10 +143,11 @@ test('Mrs Sharma hold triggers idempotent Trusted Person alert with zero transcr
   assert.equal(secondNotify.reason, 'already_sent');
   assert.equal(secondNotify.alert.token, afterHold.alertToken);
 
-  // Inspect actual alert payload: zero transcript, zero balance, zero FD details
+  // Inspect actual alert payload: zero transcript, zero balance, zero FD details, zero unapproved reason codes
   const alertJson = JSON.stringify(secondNotify.alert);
   assert.ok(!alertJson.includes('video call par hain'), 'Transcript quote must never leak into TP alert');
   assert.ok(!alertJson.includes('fd_broken_24h'), 'FD closure code must never leak into TP alert');
+  assert.ok(!alertJson.includes('FREE_TEXT_LEAK_ATTEMPT'), 'Arbitrary reason_codes must be stripped by allowlist');
   assert.ok(!alertJson.includes('balance'), 'Account balance must never appear in TP alert');
 
   // Approving without second-step confirmation fails
@@ -148,6 +169,34 @@ test('Mrs Sharma hold triggers idempotent Trusted Person alert with zero transcr
   });
   assert.equal(doubleTap.ok, false);
   assert.equal(doubleTap.status, 'ALREADY_FINALIZED');
+});
+
+test('connect_human sets human_officer attribution and supersedes any pending Trusted Person alert', async () => {
+  resetMemoryStoreForTests();
+  const norm = normalizeCaseInput(byId.sharma_digital_arrest);
+  const precheck = runPrecheck(norm.normalized);
+  const c = await createCase({
+    customer: norm.normalized.customer,
+    trustedPerson: norm.normalized.trusted_person,
+    payment: norm.normalized.payment,
+    payee: norm.normalized.payee,
+    context: norm.normalized.context,
+    precheck,
+    band: precheck.band
+  });
+
+  const sent = await ensureTrustedPersonAlert(c.id, ['on_active_call']);
+  assert.equal(sent.sent, true);
+
+  await executeAgentTool(c.id, 'connect_human', { reason: 'Customer requested human officer' });
+  const escalated = await getCase(c.id);
+  assert.equal(escalated.state, 'ESCALATED');
+  assert.equal(escalated.decision.by, 'human_officer');
+
+  const supersededAlert = await getAlertByToken(sent.alert.token);
+  assert.equal(supersededAlert.status, 'ESCALATED_TO_OFFICER');
+  const lateDecision = await decideAlertByToken(sent.alert.token, 'approve', { confirmedKnownNumber: true });
+  assert.equal(lateDecision.ok, false);
 });
 
 test('Trusted Person 60-minute expiry auto-rejects transfer and blocks late approval', async () => {
@@ -173,16 +222,12 @@ test('Trusted Person 60-minute expiry auto-rejects transfer and blocks late appr
   const held = await getCase(c.id);
   assert.ok(held.alertToken);
 
-  // Fast-forward expiry into the past
   await updateCaseTransactional(c.id, (draft) => {
     draft.alertExpiresAtMs = Date.now() - 5000;
     return draft;
   });
-  const alertBefore = await getAlertByToken(held.alertToken);
-  // Also expire in memory alert via getCase check
   const expiredCase = await getCase(c.id);
   assert.equal(expiredCase.state, 'REJECTED_TIMEOUT');
-  assert.ok(alertBefore);
 
   const lateApprove = await decideAlertByToken(held.alertToken, 'approve', {
     confirmedKnownNumber: true
@@ -190,7 +235,7 @@ test('Trusted Person 60-minute expiry auto-rejects transfer and blocks late appr
   assert.equal(lateApprove.ok, false);
 });
 
-test('HTTP endpoints /healthz, /api/cases, and /api/alerts/:token work and preserve isolation', async () => {
+test('HTTP endpoints enforce docId validation, strip caseId from public alerts, and support language PATCH', async () => {
   resetMemoryStoreForTests();
   const { server } = buildServer();
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -198,19 +243,49 @@ test('HTTP endpoints /healthz, /api/cases, and /api/alerts/:token work and prese
   const baseUrl = `http://127.0.0.1:${addr.port}`;
 
   try {
-    const hRes = await fetch(`${baseUrl}/healthz`);
+    const hRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(hRes.status, 200);
     const health = await hRes.json();
     assert.equal(health.status, 'ok');
 
+    // Encoded slash path-traversal attempt returns clean 404 JSON without crashing
+    const slashRes = await fetch(`${baseUrl}/api/cases/a%2Fb`);
+    assert.equal(slashRes.status, 404);
+    const slashBody = await slashRes.json();
+    assert.equal(slashBody.error, 'Case not found');
+
     const cRes = await fetch(`${baseUrl}/api/cases`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ scenarioId: 'rohit_flat_token' })
+      body: JSON.stringify({ scenarioId: 'sharma_digital_arrest' })
     });
     assert.equal(cRes.status, 201);
     const { caseDoc } = await cRes.json();
-    assert.equal(caseDoc.band, 'AMBER');
+    assert.equal(caseDoc.band, 'RED');
+
+    // Language switch endpoint
+    const langRes = await fetch(`${baseUrl}/api/cases/${caseDoc.id}/language`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language: 'hi' })
+    });
+    assert.equal(langRes.status, 200);
+    const langPayload = await langRes.json();
+    assert.equal(langPayload.caseDoc.customer.language, 'hi');
+
+    // Trigger hold & inspect public alert endpoint for caseId stripping
+    await executeAgentTool(
+      caseDoc.id,
+      'recommend_decision',
+      { action: 'hold', reason: 'Test hold' },
+      { scorerMock: async () => null }
+    );
+    const heldCase = await getCase(caseDoc.id);
+    const pubAlertRes = await fetch(`${baseUrl}/api/alerts/${heldCase.alertToken}`);
+    assert.equal(pubAlertRes.status, 200);
+    const pubAlertBody = await pubAlertRes.json();
+    assert.equal(pubAlertBody.alert.caseId, undefined, 'Public alert endpoint must never leak internal caseId');
+    assert.equal(pubAlertBody.alert.tpName, 'Priya');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

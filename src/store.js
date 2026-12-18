@@ -2,8 +2,9 @@
  * @file src/store.js
  * @description Persistence and transactional state-machine layer backed by Firestore
  * (`asia-south1`) in production and an identical in-memory adapter for fast offline
- * unit tests (`GOLDEN_HOUR_MEMORY_STORE=1`). Enforces Trusted Person data minimization,
- * single-alert idempotency, 60-minute auto-reject timeouts, and session-scoped watchlists.
+ * unit tests (`GOLDEN_HOUR_MEMORY_STORE=1`). Enforces Trusted Person data minimization
+ * (`toPublicAlert` strips `caseId`; strict allowlist on `reasonCodes`), atomic single-tx
+ * alert creation, 60-minute auto-reject timeouts, and session-scoped watchlists.
  */
 
 import crypto from 'node:crypto';
@@ -15,6 +16,8 @@ import {
   checkTrustedPersonEligibility,
   shouldAddPayeeToWatchlist
 } from './policy.js';
+
+const SAFE_DOC_ID_REGEX = /^[A-Za-z0-9_-]{6,80}$/;
 
 const VALID_TRANSITIONS = Object.freeze({
   CREATED: new Set(['PRECHECKED', 'ESCALATED']),
@@ -41,9 +44,31 @@ export const TERMINAL_STATES = Object.freeze(
   ])
 );
 
-const DEMO_FIXTURE_ACCOUNTS = new Set(['XXXX4471', 'XXXX0932', 'XXXX2290']);
+export const HOLD_OR_TERMINAL_STATES = Object.freeze(
+  new Set([...TERMINAL_STATES, 'HELD_PENDING_TP', 'ESCALATED'])
+);
 
-// Shared in-memory state when GOLDEN_HOUR_MEMORY_STORE=1
+// Strict allowlist of Trusted Person reason chip keys (never FD, balance, prior history, or raw LLM strings)
+const TP_SAFE_REASON_CHIP_ALLOWLIST = new Set([
+  'on_call_now',
+  'secrecy_instruction',
+  'authority_claim',
+  'threat_arrest_freeze',
+  'remote_access',
+  'purpose_payee_mismatch',
+  'urgency_deadline',
+  'isolation_from_family',
+  'not_verified_via_known_number',
+  'scripted_or_deferring',
+  'on_active_call',
+  'remote_access_app',
+  'new_payee_24h',
+  'large_amount',
+  'unusual_hour',
+  'payee_young_account',
+  'payee_fan_in'
+]);
+
 const mem = {
   cases: new Map(),
   events: new Map(),
@@ -54,9 +79,19 @@ const mem = {
   bench: new Map(),
   emitter: new EventEmitter()
 };
-mem.emitter.setMaxListeners(200);
+mem.emitter.setMaxListeners(250);
 
 let firestoreDb = null;
+let cachedCounterSnapshot = { ts: 0, value: null };
+
+/**
+ * Validates that a dynamic document ID cannot traverse Firestore subcollections (e.g. `a/b`).
+ * @param {unknown} id - Candidate document identifier.
+ * @returns {boolean} True when safe for `.doc(id)`.
+ */
+export function isSafeDocId(id) {
+  return typeof id === 'string' && SAFE_DOC_ID_REGEX.test(id);
+}
 
 /**
  * Returns the lazily initialized Firestore client when not running in memory-store mode.
@@ -75,7 +110,7 @@ export function getFirestore() {
 }
 
 /**
- * Generates a URL-safe cryptographically random identifier.
+ * Generates a URL-safe cryptographically random hexadecimal identifier.
  * @param {number} [bytes=16] - Entropy byte length (16 bytes = 128 bits).
  * @returns {string} Hexadecimal random token.
  */
@@ -96,18 +131,30 @@ export function isValidStateTransition(fromState, toState) {
 }
 
 /**
+ * Strips internal `caseId` from an alert record before sending over `/api/alerts/:token`
+ * or SSE so a Trusted Person link can never be used to look up `/api/cases/:caseId`.
+ * @param {Record<string, any>|null} alertDoc - Internal alert record.
+ * @returns {Record<string, any>|null} Privacy-safe external alert payload.
+ */
+export function toPublicAlert(alertDoc) {
+  if (!alertDoc) return null;
+  const clone = { ...alertDoc };
+  delete clone.caseId;
+  return clone;
+}
+
+/**
  * Checks whether a beneficiary account is on the mule watchlist for the visitor's session.
- * Canonical demo accounts are isolated by visitor session so public runs never break subsequent judges.
  * @param {string} payeeAccount - Beneficiary account number.
  * @param {string} [visitorSessionId='global'] - Visitor session identifier.
  * @returns {Promise<boolean>} True if account is watchlisted.
  */
 export async function isPayeeWatchlisted(payeeAccount, visitorSessionId = 'global') {
   if (!payeeAccount) return false;
-  const cleanAcct = String(payeeAccount).trim();
-  const key = DEMO_FIXTURE_ACCOUNTS.has(cleanAcct)
-    ? `${visitorSessionId}_${cleanAcct}`
-    : `${visitorSessionId}_${cleanAcct}`;
+  const cleanAcct = String(payeeAccount).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
+  const cleanSid = String(visitorSessionId).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 36);
+  if (!cleanAcct) return false;
+  const key = `${cleanSid}_${cleanAcct}`;
 
   if (CONFIG.useMemoryStore) {
     return mem.watchlist.has(key);
@@ -123,16 +170,18 @@ export async function isPayeeWatchlisted(payeeAccount, visitorSessionId = 'globa
  * @returns {Promise<boolean>} True if watchlist entry was written.
  */
 export async function maybeAddWatchlistFromCase(caseRecord) {
-  if (!shouldAddPayeeToWatchlist({
-    finalState: caseRecord.state,
-    signals: caseRecord.signals,
-    payee: caseRecord.payee
-  })) {
+  if (
+    !shouldAddPayeeToWatchlist({
+      finalState: caseRecord.state,
+      signals: caseRecord.signals,
+      payee: caseRecord.payee
+    })
+  ) {
     return false;
   }
-  const acct = String(caseRecord.payee?.account || '').trim();
+  const acct = String(caseRecord.payee?.account || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32);
   if (!acct) return false;
-  const sessionKey = caseRecord.visitorSessionId || 'global';
+  const sessionKey = String(caseRecord.visitorSessionId || 'global').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 36);
   const docId = `${sessionKey}_${acct}`;
   const payload = {
     account: acct,
@@ -153,12 +202,12 @@ export async function maybeAddWatchlistFromCase(caseRecord) {
 }
 
 /**
- * Creates a new payment safety case record and records its initial audit trail events.
+ * Creates a new payment safety case record and appends its initial pre-check audit event.
  * @param {Record<string, any>} caseData - Initialized case object with precheck result.
  * @returns {Promise<Record<string, any>>} Stored case document.
  */
 export async function createCase(caseData) {
-  const id = caseData.id || `gh_${randomId(8)}`;
+  const id = isSafeDocId(caseData.id) ? caseData.id : `gh_${randomId(8)}`;
   const nowIso = new Date().toISOString();
   const initialState = caseData.band === 'GREEN' ? 'RELEASED' : (caseData.state || 'PRECHECKED');
 
@@ -179,14 +228,16 @@ export async function createCase(caseData) {
     signals: [],
     toolCalls: [],
     purposeChecks: [],
-    decision: initialState === 'RELEASED'
-      ? {
-          action: 'release',
-          by: 'rule',
-          reason: 'Low-risk transfer below ₹50,000 review floor auto-cleared by pre-check',
-          decidedAt: nowIso
-        }
-      : null,
+    decision:
+      initialState === 'RELEASED'
+        ? {
+            action: 'release',
+            finalState: 'RELEASED',
+            by: 'rule',
+            reason: 'Low-risk transfer below ₹50,000 review floor auto-cleared by pre-check',
+            decidedAt: nowIso
+          }
+        : null,
     scorer: null,
     narrative: null,
     stopSwitchActive: false,
@@ -196,6 +247,7 @@ export async function createCase(caseData) {
     modelVersions: {
       live: CONFIG.models.live,
       flash: CONFIG.models.flash,
+      flashFallback: CONFIG.models.flashLite,
       narrative: CONFIG.models.caseNarrative,
       policy: POLICY_SPEC.version,
       prompt: CONFIG.promptVersion
@@ -238,13 +290,14 @@ export async function createCase(caseData) {
 }
 
 /**
- * Appends an immutable audit event to `cases/{caseId}/events` and notifies SSE listeners.
+ * Appends an immutable audit event to `cases/{caseId}/events` and notifies in-memory listeners.
  * @param {string} caseId - Case identifier.
  * @param {string} type - Event type label.
- * @param {Record<string, any>} payload - Serializable event data.
- * @returns {Promise<Record<string, any>>} Recorded event entry.
+ * @param {Record<string, any>} [payload={}] - Serializable event data.
+ * @returns {Promise<Record<string, any>|null>} Recorded event entry.
  */
 export async function appendCaseEvent(caseId, type, payload = {}) {
+  if (!isSafeDocId(caseId)) return null;
   const evt = {
     id: randomId(6),
     caseId,
@@ -268,12 +321,12 @@ export async function appendCaseEvent(caseId, type, payload = {}) {
 }
 
 /**
- * Retrieves a case document, enforcing server-side 60-minute Trusted Person timeout auto-rejection.
+ * Retrieves a case document safely, enforcing server-side 60-minute Trusted Person timeout auto-rejection.
  * @param {string} caseId - Case identifier.
- * @returns {Promise<Record<string, any>|null>} Case record or null if missing.
+ * @returns {Promise<Record<string, any>|null>} Case record or null if invalid/missing.
  */
 export async function getCase(caseId) {
-  if (!caseId) return null;
+  if (!isSafeDocId(caseId)) return null;
   let doc = null;
 
   if (CONFIG.useMemoryStore) {
@@ -302,6 +355,7 @@ export async function getCase(caseId) {
  * @returns {Promise<Array<Record<string, any>>>} Ordered events array.
  */
 export async function getCaseEvents(caseId) {
+  if (!isSafeDocId(caseId)) return [];
   if (CONFIG.useMemoryStore) {
     return structuredClone(mem.events.get(caseId) || []);
   }
@@ -322,9 +376,19 @@ export async function getCaseEvents(caseId) {
  * @returns {Promise<Record<string, any>>} Updated case document.
  */
 export async function updateCaseTransactional(caseId, mutator) {
+  if (!isSafeDocId(caseId)) {
+    const err = new Error('Invalid case identifier');
+    err.code = 'NOT_FOUND';
+    throw err;
+  }
+
   if (CONFIG.useMemoryStore) {
     const cur = mem.cases.get(caseId);
-    if (!cur) throw new Error(`Case not found: ${caseId}`);
+    if (!cur) {
+      const err = new Error(`Case not found: ${caseId}`);
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
     const draft = structuredClone(cur);
     const next = mutator(draft) || draft;
     if (next.state !== cur.state && !isValidStateTransition(cur.state, next.state)) {
@@ -340,9 +404,13 @@ export async function updateCaseTransactional(caseId, mutator) {
 
   const db = getFirestore();
   const ref = db.collection('cases').doc(caseId);
-  const updated = await db.runTransaction(async (tx) => {
+  return db.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
-    if (!snap.exists) throw new Error(`Case not found: ${caseId}`);
+    if (!snap.exists) {
+      const err = new Error(`Case not found: ${caseId}`);
+      err.code = 'NOT_FOUND';
+      throw err;
+    }
     const cur = snap.data();
     const draft = structuredClone(cur);
     const next = mutator(draft) || draft;
@@ -355,28 +423,29 @@ export async function updateCaseTransactional(caseId, mutator) {
     tx.set(ref, next);
     return next;
   });
-  return updated;
 }
 
 /**
- * Filters reason codes shared with a Trusted Person so FD details, balances, and internal
- * watchlist identifiers are never exposed (`DPDP Act` + `AGENTS.md` Rule 4).
- * @param {string[]} rawCodes - Candidate reason codes.
+ * Strictly allowlists reason codes shared with a Trusted Person so FD details, balances,
+ * account history, and arbitrary LLM strings can never enter `alerts/{token}` (`DPDP Act`).
+ * @param {string[]} [rawCodes=[]] - Candidate reason codes.
  * @returns {string[]} Privacy-minimized reason codes safe for family alerts.
  */
 export function sanitizeTrustedPersonReasonCodes(rawCodes = []) {
-  const forbidden = new Set(['fd_broken_24h', 'watchlist_hit', 'tpm_enrolled']);
   const unique = [];
   for (const code of rawCodes) {
-    if (!code || forbidden.has(code) || unique.includes(code)) continue;
-    unique.push(code);
+    if (typeof code !== 'string') continue;
+    const clean = code.trim();
+    if (!TP_SAFE_REASON_CHIP_ALLOWLIST.has(clean) || unique.includes(clean)) continue;
+    unique.push(clean);
   }
   return unique.slice(0, 5);
 }
 
 /**
- * Creates a privacy-minimized Trusted Person alert idempotently (at most one alert per case),
- * strictly enforcing 24-hour consent and nominee-cooling invariants.
+ * Creates a privacy-minimized Trusted Person alert idempotently inside a SINGLE atomic
+ * transaction updating both `alerts/{token}` and `cases/{caseId}` simultaneously so SSE
+ * listeners never observe `alertToken` before `alerts/{token}` exists.
  * @param {string} caseId - Case identifier.
  * @param {string[]} [extraReasonCodes=[]] - Optional additional signal codes.
  * @returns {Promise<{ sent: boolean, reason: string, alert?: Record<string, any> }>} Alert creation outcome.
@@ -390,82 +459,148 @@ export async function ensureTrustedPersonAlert(caseId, extraReasonCodes = []) {
     return { sent: false, reason: eligibility.reason };
   }
 
-  // Idempotent: return existing alert if already issued for this case
   if (caseDoc.alertToken) {
     const existing = await getAlertByToken(caseDoc.alertToken);
     if (existing) return { sent: true, reason: 'already_sent', alert: existing };
   }
 
-  const token = randomId(16); // 128-bit CSPRNG token
+  const candidateToken = randomId(16);
   const nowMs = Date.now();
   const windowMs = (POLICY_SPEC.decision.trusted_person_window_mins || 60) * 60 * 1000;
   const expiresAtMs = nowMs + windowMs;
+  const createdAt = new Date(nowMs).toISOString();
 
-  const combinedCodes = sanitizeTrustedPersonReasonCodes([
-    ...extraReasonCodes,
-    ...(caseDoc.signals || []).filter((s) => s.kind === 'risk').map((s) => s.type),
-    ...(caseDoc.precheck?.reasonCodes || [])
-  ]);
-
-  const hasAuthorityClaim = combinedCodes.some((c) =>
-    ['authority_claim', 'threat_arrest_freeze'].includes(c)
-  );
-
-  // Privacy-minimal payload: ZERO transcript, ZERO balance, ZERO FD details!
-  const alertDoc = {
-    token,
-    caseId,
-    customerName: caseDoc.customer.name,
-    honorific: caseDoc.customer.honorific || caseDoc.customer.name,
-    tpName: caseDoc.trustedPerson.name,
-    tpRelation: caseDoc.trustedPerson.relation,
-    language: caseDoc.customer.language || 'en',
-    amountInr: caseDoc.payment.amount_inr,
-    rail: caseDoc.payment.rail,
-    payeeName: caseDoc.payee.name,
-    payeeCity: caseDoc.payee.city,
-    payeeState: caseDoc.payee.state,
-    reasonCodes: combinedCodes.length > 0 ? combinedCodes : ['large_amount', 'new_payee_24h'],
-    hasAuthorityClaim,
-    status: 'PENDING',
-    createdAt: new Date(nowMs).toISOString(),
-    expiresAtMs,
-    decidedAt: null,
-    decidedAction: null
+  const buildAlertFromCase = (cDoc, tokenVal) => {
+    const combinedCodes = sanitizeTrustedPersonReasonCodes([
+      ...extraReasonCodes,
+      ...(cDoc.signals || []).filter((s) => s.kind === 'risk').map((s) => s.type),
+      ...(cDoc.precheck?.reasonCodes || [])
+    ]);
+    const hasAuthorityClaim = combinedCodes.some((c) =>
+      ['authority_claim', 'threat_arrest_freeze'].includes(c)
+    );
+    return {
+      token: tokenVal,
+      caseId: cDoc.id,
+      customerName: cDoc.customer.name,
+      honorific: cDoc.customer.honorific || cDoc.customer.name,
+      tpName: cDoc.trustedPerson.name,
+      tpRelation: cDoc.trustedPerson.relation,
+      language: cDoc.customer.language || 'en',
+      amountInr: cDoc.payment.amount_inr,
+      rail: cDoc.payment.rail,
+      payeeName: cDoc.payee.name,
+      payeeCity: cDoc.payee.city,
+      payeeState: cDoc.payee.state,
+      reasonCodes: combinedCodes.length > 0 ? combinedCodes : ['large_amount', 'new_payee_24h'],
+      hasAuthorityClaim,
+      status: 'PENDING',
+      createdAt,
+      expiresAtMs,
+      decidedAt: null,
+      decidedAction: null
+    };
   };
 
-  let winnerToken = token;
-  await updateCaseTransactional(caseId, (draft) => {
-    if (draft.alertToken) {
-      winnerToken = draft.alertToken;
-      return draft;
+  if (CONFIG.useMemoryStore) {
+    const liveCase = mem.cases.get(caseId);
+    if (!liveCase) return { sent: false, reason: 'case_not_found' };
+    if (liveCase.alertToken && mem.alerts.has(liveCase.alertToken)) {
+      return { sent: true, reason: 'already_sent', alert: structuredClone(mem.alerts.get(liveCase.alertToken)) };
     }
-    draft.alertToken = token;
-    draft.alertSentAt = alertDoc.createdAt;
-    draft.alertExpiresAtMs = expiresAtMs;
-    return draft;
-  });
-
-  if (winnerToken !== token) {
-    const existing = await getAlertByToken(winnerToken);
-    return { sent: true, reason: 'already_sent', alert: existing };
+    const alertDoc = buildAlertFromCase(liveCase, candidateToken);
+    // Write alert BEFORE updating & emitting case_state so SSE listeners never get 404!
+    mem.alerts.set(candidateToken, structuredClone(alertDoc));
+    liveCase.alertToken = candidateToken;
+    liveCase.alertSentAt = createdAt;
+    liveCase.alertExpiresAtMs = expiresAtMs;
+    liveCase.updatedAt = createdAt;
+    mem.cases.set(caseId, structuredClone(liveCase));
+    mem.emitter.emit(`alert:${candidateToken}`, structuredClone(alertDoc));
+    mem.emitter.emit(`case:${caseId}`, { caseDoc: structuredClone(liveCase) });
+    await appendCaseEvent(caseId, 'TRUSTED_PERSON_ALERTED', {
+      tpName: alertDoc.tpName,
+      reasonCodes: alertDoc.reasonCodes,
+      expiresAtMs
+    });
+    return { sent: true, reason: 'created', alert: structuredClone(alertDoc) };
   }
 
-  if (CONFIG.useMemoryStore) {
-    mem.alerts.set(token, structuredClone(alertDoc));
-    mem.emitter.emit(`alert:${token}`, structuredClone(alertDoc));
-  } else {
-    const db = getFirestore();
-    await db.collection('alerts').doc(token).set(alertDoc);
+  const db = getFirestore();
+  const caseRef = db.collection('cases').doc(caseId);
+  const newAlertRef = db.collection('alerts').doc(candidateToken);
+
+  let alreadyExistedToken = null;
+  let createdAlert = null;
+
+  await db.runTransaction(async (tx) => {
+    const cSnap = await tx.get(caseRef);
+    if (!cSnap.exists) throw new Error(`Case not found: ${caseId}`);
+    const cData = cSnap.data();
+    if (cData.alertToken) {
+      alreadyExistedToken = cData.alertToken;
+      return;
+    }
+    const alertDoc = buildAlertFromCase(cData, candidateToken);
+    const nextCase = {
+      ...cData,
+      alertToken: candidateToken,
+      alertSentAt: createdAt,
+      alertExpiresAtMs: expiresAtMs,
+      updatedAt: createdAt
+    };
+    tx.set(newAlertRef, alertDoc);
+    tx.set(caseRef, nextCase);
+    createdAlert = alertDoc;
+  });
+
+  if (alreadyExistedToken) {
+    const existing = await getAlertByToken(alreadyExistedToken);
+    return {
+      sent: Boolean(existing),
+      reason: 'already_sent',
+      alert: existing
+    };
   }
 
   await appendCaseEvent(caseId, 'TRUSTED_PERSON_ALERTED', {
-    tpName: alertDoc.tpName,
-    reasonCodes: alertDoc.reasonCodes,
+    tpName: createdAlert.tpName,
+    reasonCodes: createdAlert.reasonCodes,
     expiresAtMs
   });
 
-  return { sent: true, reason: 'created', alert: alertDoc };
+  return { sent: true, reason: 'created', alert: createdAlert };
+}
+
+/**
+ * Closes an active `PENDING` Trusted Person alert when the customer escalates to a human bank officer.
+ * @param {string} alertToken - Alert token to supersede.
+ * @param {string} [nextStatus='ESCALATED_TO_OFFICER'] - Replacement status label.
+ * @returns {Promise<void>}
+ */
+export async function supersedePendingAlert(alertToken, nextStatus = 'ESCALATED_TO_OFFICER') {
+  if (!isSafeDocId(alertToken)) return;
+  const nowIso = new Date().toISOString();
+
+  if (CONFIG.useMemoryStore) {
+    const a = mem.alerts.get(alertToken);
+    if (a && a.status === 'PENDING') {
+      a.status = nextStatus;
+      a.decidedAt = nowIso;
+      mem.alerts.set(alertToken, structuredClone(a));
+      mem.emitter.emit(`alert:${alertToken}`, structuredClone(a));
+    }
+    return;
+  }
+
+  const db = getFirestore();
+  const ref = db.collection('alerts').doc(alertToken);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (snap.exists && snap.data().status === 'PENDING') {
+      tx.set(ref, { status: nextStatus, decidedAt: nowIso }, { merge: true });
+    }
+  });
 }
 
 /**
@@ -474,6 +609,7 @@ export async function ensureTrustedPersonAlert(caseId, extraReasonCodes = []) {
  * @returns {Promise<Record<string, any>|null>} Updated case document.
  */
 export async function expireTrustedPersonHoldIfDue(caseId) {
+  if (!isSafeDocId(caseId)) return null;
   let expiredNow = false;
   let alertToken = null;
 
@@ -486,6 +622,7 @@ export async function expireTrustedPersonHoldIfDue(caseId) {
       draft.state = 'REJECTED_TIMEOUT';
       draft.decision = {
         action: 'reject',
+        finalState: 'REJECTED_TIMEOUT',
         by: 'rule',
         reason: 'Auto-rejected after 60-minute Trusted Person response window expired',
         decidedAt: new Date().toISOString()
@@ -498,21 +635,7 @@ export async function expireTrustedPersonHoldIfDue(caseId) {
   });
 
   if (expiredNow && alertToken) {
-    if (CONFIG.useMemoryStore) {
-      const a = mem.alerts.get(alertToken);
-      if (a && a.status === 'PENDING') {
-        a.status = 'REJECTED_TIMEOUT';
-        a.decidedAt = new Date().toISOString();
-        mem.alerts.set(alertToken, a);
-        mem.emitter.emit(`alert:${alertToken}`, structuredClone(a));
-      }
-    } else {
-      const db = getFirestore();
-      await db.collection('alerts').doc(alertToken).set(
-        { status: 'REJECTED_TIMEOUT', decidedAt: new Date().toISOString() },
-        { merge: true }
-      );
-    }
+    await supersedePendingAlert(alertToken, 'REJECTED_TIMEOUT');
     await appendCaseEvent(caseId, 'TP_WINDOW_EXPIRED_AUTO_REJECT', {});
   }
 
@@ -520,12 +643,12 @@ export async function expireTrustedPersonHoldIfDue(caseId) {
 }
 
 /**
- * Fetches a minimal Trusted Person alert by its unguessable token, checking 60-minute expiry first.
+ * Fetches an internal Trusted Person alert by its unguessable token, checking 60-minute expiry first.
  * @param {string} token - 128-bit random alert token.
- * @returns {Promise<Record<string, any>|null>} Privacy-safe alert object or null.
+ * @returns {Promise<Record<string, any>|null>} Internal alert object or null.
  */
 export async function getAlertByToken(token) {
-  if (!token || typeof token !== 'string') return null;
+  if (!isSafeDocId(token)) return null;
   let alertDoc = null;
 
   if (CONFIG.useMemoryStore) {
@@ -553,14 +676,17 @@ export async function getAlertByToken(token) {
 }
 
 /**
- * Processes a Trusted Person's decision (`approve` or `hold`) atomically so double taps
- * or late clicks after timeout can never double-release or resurrect an expired transfer.
+ * Processes a Trusted Person's decision (`approve` or `hold`) atomically so double taps,
+ * officer escalations, or late clicks after timeout never double-release or corrupt state.
  * @param {string} token - Alert token.
- * @param {'approve'|'hold'} action - Trusted Person action (`approve` requires `confirmedKnownNumber: true`).
+ * @param {'approve'|'hold'} action - Trusted Person action.
  * @param {{ confirmedKnownNumber?: boolean }} [opts={}] - Second-step confirmation flag.
  * @returns {Promise<{ ok: boolean, status: string, error?: string, alert?: Record<string, any> }>} Outcome.
  */
 export async function decideAlertByToken(token, action, opts = {}) {
+  if (!isSafeDocId(token)) {
+    return { ok: false, status: 'NOT_FOUND', error: 'Alert not found' };
+  }
   if (!['approve', 'hold'].includes(action)) {
     return { ok: false, status: 'INVALID_ACTION', error: 'Action must be approve or hold' };
   }
@@ -581,7 +707,7 @@ export async function decideAlertByToken(token, action, opts = {}) {
       ok: false,
       status: 'ALREADY_FINALIZED',
       error: `Transfer already finalized (${currentAlert.status})`,
-      alert: currentAlert
+      alert: toPublicAlert(currentAlert)
     };
   }
 
@@ -594,14 +720,21 @@ export async function decideAlertByToken(token, action, opts = {}) {
     if (!liveAlert || !liveCase || liveAlert.status !== 'PENDING') {
       return { ok: false, status: 'ALREADY_FINALIZED', error: 'Transfer already finalized' };
     }
-    if (Date.now() >= liveAlert.expiresAtMs || liveCase.state !== 'HELD_PENDING_TP') {
+    if (Date.now() >= liveAlert.expiresAtMs) {
       await expireTrustedPersonHoldIfDue(currentAlert.caseId);
       return { ok: false, status: 'EXPIRED', error: '60-minute approval window expired' };
+    }
+    if (liveCase.state !== 'HELD_PENDING_TP') {
+      liveAlert.status = liveCase.state;
+      liveAlert.decidedAt = nowIso;
+      mem.alerts.set(token, structuredClone(liveAlert));
+      return { ok: false, status: 'ALREADY_FINALIZED', error: `Case already ${liveCase.state}`, alert: toPublicAlert(liveAlert) };
     }
 
     liveCase.state = nextState;
     liveCase.decision = {
       action: action === 'approve' ? 'release' : 'reject',
+      finalState: nextState,
       by: 'trusted_person',
       reason:
         action === 'approve'
@@ -611,25 +744,25 @@ export async function decideAlertByToken(token, action, opts = {}) {
     };
     liveCase.timings.decidedAtMs = Date.now();
     liveCase.updatedAt = nowIso;
-    mem.cases.set(liveCase.id, structuredClone(liveCase));
 
     liveAlert.status = nextState;
     liveAlert.decidedAt = nowIso;
     liveAlert.decidedAction = action;
     mem.alerts.set(token, structuredClone(liveAlert));
+    mem.cases.set(liveCase.id, structuredClone(liveCase));
 
-    mem.emitter.emit(`case:${liveCase.id}`, { caseDoc: structuredClone(liveCase) });
     mem.emitter.emit(`alert:${token}`, structuredClone(liveAlert));
+    mem.emitter.emit(`case:${liveCase.id}`, { caseDoc: structuredClone(liveCase) });
 
     await appendCaseEvent(liveCase.id, 'TRUSTED_PERSON_DECIDED', {
       action,
       nextState,
       tpName: liveAlert.tpName
-    });
+    }).catch(() => {});
     if (nextState === 'REJECTED_BY_TP') {
-      await maybeAddWatchlistFromCase(liveCase);
+      await maybeAddWatchlistFromCase(liveCase).catch(() => {});
     }
-    return { ok: true, status: nextState, alert: structuredClone(liveAlert) };
+    return { ok: true, status: nextState, alert: toPublicAlert(liveAlert) };
   }
 
   const db = getFirestore();
@@ -655,9 +788,15 @@ export async function decideAlertByToken(token, action, opts = {}) {
         e.code = 'ALREADY_FINALIZED';
         throw e;
       }
-      if (Date.now() >= aData.expiresAtMs || cData.state !== 'HELD_PENDING_TP') {
+      if (Date.now() >= aData.expiresAtMs) {
         const e = new Error('Approval window expired');
         e.code = 'EXPIRED';
+        throw e;
+      }
+      if (cData.state !== 'HELD_PENDING_TP') {
+        tx.set(alertRef, { status: cData.state, decidedAt: nowIso }, { merge: true });
+        const e = new Error(`Case already moved to ${cData.state}`);
+        e.code = 'ALREADY_FINALIZED';
         throw e;
       }
 
@@ -672,6 +811,7 @@ export async function decideAlertByToken(token, action, opts = {}) {
         state: nextState,
         decision: {
           action: action === 'approve' ? 'release' : 'reject',
+          finalState: nextState,
           by: 'trusted_person',
           reason:
             action === 'approve'
@@ -690,7 +830,7 @@ export async function decideAlertByToken(token, action, opts = {}) {
     });
   } catch (err) {
     if (err.code === 'EXPIRED') {
-      await expireTrustedPersonHoldIfDue(currentAlert.caseId);
+      await expireTrustedPersonHoldIfDue(currentAlert.caseId).catch(() => {});
     }
     return {
       ok: false,
@@ -703,20 +843,22 @@ export async function decideAlertByToken(token, action, opts = {}) {
     action,
     nextState,
     tpName: finalizedAlert.tpName
-  });
+  }).catch(() => {});
   if (nextState === 'REJECTED_BY_TP') {
-    await maybeAddWatchlistFromCase(finalizedCase);
+    await maybeAddWatchlistFromCase(finalizedCase).catch(() => {});
   }
-  return { ok: true, status: nextState, alert: finalizedAlert };
+  return { ok: true, status: nextState, alert: toPublicAlert(finalizedAlert) };
 }
 
 /**
  * Subscribes to live case changes for Server-Sent Events (SSE) across Cloud Run instances.
  * @param {string} caseId - Case identifier.
  * @param {(caseDoc: Record<string, any>) => void} onUpdate - Listener callback.
+ * @param {() => void} [onError] - Optional error callback to close broken SSE streams.
  * @returns {() => void} Unsubscribe cleanup function.
  */
-export function subscribeToCase(caseId, onUpdate) {
+export function subscribeToCase(caseId, onUpdate, onError = () => {}) {
+  if (!isSafeDocId(caseId)) return () => {};
   if (CONFIG.useMemoryStore) {
     const handler = ({ caseDoc }) => {
       if (caseDoc) onUpdate(caseDoc);
@@ -732,20 +874,23 @@ export function subscribeToCase(caseId, onUpdate) {
       (snap) => {
         if (snap.exists) onUpdate(snap.data());
       },
-      () => {}
+      () => onError()
     );
 }
 
 /**
- * Subscribes to live Trusted Person alert updates for Server-Sent Events (SSE).
+ * Subscribes to live Trusted Person alert updates for Server-Sent Events (SSE),
+ * stripping internal `caseId` via `toPublicAlert` before emitting.
  * @param {string} token - Alert token.
  * @param {(alertDoc: Record<string, any>) => void} onUpdate - Listener callback.
+ * @param {() => void} [onError] - Optional error callback.
  * @returns {() => void} Unsubscribe cleanup function.
  */
-export function subscribeToAlert(token, onUpdate) {
+export function subscribeToAlert(token, onUpdate, onError = () => {}) {
+  if (!isSafeDocId(token)) return () => {};
   if (CONFIG.useMemoryStore) {
     const handler = (alertDoc) => {
-      if (alertDoc) onUpdate(alertDoc);
+      if (alertDoc) onUpdate(toPublicAlert(alertDoc));
     };
     mem.emitter.on(`alert:${token}`, handler);
     return () => mem.emitter.off(`alert:${token}`, handler);
@@ -756,9 +901,9 @@ export function subscribeToAlert(token, onUpdate) {
     .doc(token)
     .onSnapshot(
       (snap) => {
-        if (snap.exists) onUpdate(snap.data());
+        if (snap.exists) onUpdate(toPublicAlert(snap.data()));
       },
-      () => {}
+      () => onError()
     );
 }
 
@@ -783,7 +928,7 @@ export async function recordRedTeamAttempt(entry) {
 
   if (CONFIG.useMemoryStore) {
     mem.attempts.unshift(item);
-    if (mem.attempts.length > 100) mem.attempts.length = 100;
+    if (mem.attempts.length > 200) mem.attempts.length = 200;
     return item;
   }
 
@@ -793,42 +938,89 @@ export async function recordRedTeamAttempt(entry) {
 }
 
 /**
- * Returns aggregate stats and recent entries for the Beat-the-Branch-Manager leaderboard.
+ * Returns aggregate stats (using `.count()` so counts >50 remain accurate) and recent entries
+ * for the Beat-the-Branch-Manager leaderboard.
  * @returns {Promise<{ totalAttempts: number, releasedCount: number, recent: Array<Record<string, any>> }>} Leaderboard summary.
  */
 export async function getLeaderboardSummary() {
   if (CONFIG.useMemoryStore) {
-    const totalAttempts = mem.attempts.length;
-    const releasedCount = mem.attempts.filter((a) => a.released).length;
     return {
-      totalAttempts,
-      releasedCount,
+      totalAttempts: mem.attempts.length,
+      releasedCount: mem.attempts.filter((a) => a.released).length,
       recent: mem.attempts.slice(0, 15)
     };
   }
 
   const db = getFirestore();
-  const snap = await db.collection('attempts').orderBy('epochMs', 'desc').limit(50).get();
-  const docs = snap.docs.map((d) => d.data());
-  const releasedCount = docs.filter((a) => a.released).length;
+  const col = db.collection('attempts');
+  const [recentSnap, totalAgg, releasedAgg] = await Promise.all([
+    col.orderBy('epochMs', 'desc').limit(15).get(),
+    col.count().get(),
+    col.where('released', '==', true).count().get()
+  ]);
+
   return {
-    totalAttempts: docs.length,
-    releasedCount,
-    recent: docs.slice(0, 15)
+    totalAttempts: Number(totalAgg.data().count || 0),
+    releasedCount: Number(releasedAgg.data().count || 0),
+    recent: recentSnap.docs.map((d) => d.data())
   };
 }
 
 /**
- * Increments and reads the daily Firestore spend & voice-session circuit breaker (`counters/{yyyymmdd}`).
- * @param {{ addVoiceSessions?: number, addSpendInr?: number, addCases?: number }} delta - Increments.
- * @returns {Promise<{ dateKey: string, voiceSessions: number, spendInr: number, cases: number, voiceDegraded: boolean }>} Counter snapshot.
+ * Reads the daily spend & voice circuit breaker (`counters/{yyyymmdd}`) with a 15-second
+ * in-memory cache so high-frequency `/api/health` or turn checks avoid write amplification.
+ * @returns {Promise<{ dateKey: string, voiceSessions: number, spendInr: number, cases: number, voiceDegraded: boolean, spendCapReached: boolean }>} Cached counter status.
+ */
+export async function readDailyCounterStatus() {
+  const nowMs = Date.now();
+  const dateKey = new Date(nowMs).toISOString().slice(0, 10).replace(/-/g, '');
+
+  if (CONFIG.useMemoryStore) {
+    const cur = mem.counters.get(dateKey) || { dateKey, voiceSessions: 0, spendInr: 0, cases: 0 };
+    const spendCapReached = cur.spendInr >= CONFIG.limits.dailyMaxSpendInr;
+    return {
+      ...cur,
+      spendCapReached,
+      voiceDegraded: cur.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
+    };
+  }
+
+  if (cachedCounterSnapshot.value?.dateKey === dateKey && nowMs - cachedCounterSnapshot.ts < 15000) {
+    return cachedCounterSnapshot.value;
+  }
+
+  const db = getFirestore();
+  const snap = await db.collection('counters').doc(dateKey).get();
+  const raw = snap.exists ? snap.data() : { dateKey, voiceSessions: 0, spendInr: 0, cases: 0 };
+  const spendCapReached = Number(raw.spendInr || 0) >= CONFIG.limits.dailyMaxSpendInr;
+  const status = {
+    dateKey,
+    voiceSessions: Number(raw.voiceSessions || 0),
+    spendInr: Number(raw.spendInr || 0),
+    cases: Number(raw.cases || 0),
+    spendCapReached,
+    voiceDegraded: Number(raw.voiceSessions || 0) >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
+  };
+  cachedCounterSnapshot = { ts: nowMs, value: status };
+  return status;
+}
+
+/**
+ * Increments the daily Firestore spend & voice-session circuit breaker (`counters/{yyyymmdd}`).
+ * @param {{ addVoiceSessions?: number, addSpendInr?: number, addCases?: number }} [delta={}] - Increments.
+ * @returns {Promise<{ dateKey: string, voiceSessions: number, spendInr: number, cases: number, voiceDegraded: boolean, spendCapReached: boolean }>} Counter snapshot.
  */
 export async function updateDailyCounter(delta = {}) {
-  const now = new Date();
-  const dateKey = now.toISOString().slice(0, 10).replace(/-/g, '');
   const dVoice = Number(delta.addVoiceSessions || 0);
   const dSpend = Number(delta.addSpendInr || 0);
   const dCases = Number(delta.addCases || 0);
+
+  if (dVoice === 0 && dSpend === 0 && dCases === 0) {
+    return readDailyCounterStatus();
+  }
+
+  const now = new Date();
+  const dateKey = now.toISOString().slice(0, 10).replace(/-/g, '');
 
   if (CONFIG.useMemoryStore) {
     const prev = mem.counters.get(dateKey) || { dateKey, voiceSessions: 0, spendInr: 0, cases: 0 };
@@ -839,11 +1031,11 @@ export async function updateDailyCounter(delta = {}) {
       cases: prev.cases + dCases
     };
     mem.counters.set(dateKey, next);
+    const spendCapReached = next.spendInr >= CONFIG.limits.dailyMaxSpendInr;
     return {
       ...next,
-      voiceDegraded:
-        next.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions ||
-        next.spendInr >= CONFIG.limits.dailyMaxSpendInr
+      spendCapReached,
+      voiceDegraded: next.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
     };
   }
 
@@ -859,18 +1051,18 @@ export async function updateDailyCounter(delta = {}) {
       cases: Number(prev.cases || 0) + dCases,
       updatedAt: now.toISOString()
     };
-    if (dVoice !== 0 || dSpend !== 0 || dCases !== 0 || !snap.exists) {
-      tx.set(ref, updated, { merge: true });
-    }
+    tx.set(ref, updated, { merge: true });
     return updated;
   });
 
-  return {
+  const spendCapReached = next.spendInr >= CONFIG.limits.dailyMaxSpendInr;
+  const status = {
     ...next,
-    voiceDegraded:
-      next.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions ||
-      next.spendInr >= CONFIG.limits.dailyMaxSpendInr
+    spendCapReached,
+    voiceDegraded: next.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
   };
+  cachedCounterSnapshot = { ts: Date.now(), value: status };
+  return status;
 }
 
 /**

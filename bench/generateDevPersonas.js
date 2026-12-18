@@ -12,16 +12,16 @@ import { CONFIG } from '../src/config.js';
 import { GoogleGenAI } from '@google/genai';
 import { getGlobalClient, withVertexRetry } from '../src/genaiClients.js';
 
+const OFFLINE_SIM_KEY = process.env.HACKATHON_GEMINI_API_KEY || '';
+delete process.env.GEMINI_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+
 /**
  * Returns the offline simulator client for bench persona generation: uses Tier-3
  * `HACKATHON_GEMINI_API_KEY` when supplied via `node --env-file=.env` (offline bench only,
  * never used in `src/`), otherwise uses the Vertex `global` client.
  * @returns {GoogleGenAI} GenAI client for offline persona generation.
  */
-const OFFLINE_SIM_KEY = process.env.HACKATHON_GEMINI_API_KEY || '';
-delete process.env.GEMINI_API_KEY;
-delete process.env.GOOGLE_API_KEY;
-
 export function getBenchSimulatorClient() {
   if (OFFLINE_SIM_KEY) {
     return new GoogleGenAI({ apiKey: OFFLINE_SIM_KEY });
@@ -119,7 +119,7 @@ export async function ensureDevPersonas() {
     }
   }
 
-  console.log('Generating 35 synthetic dev personas via gemini-4-hydrogen...');
+  console.log(`Generating 35 synthetic dev personas via ${CONFIG.models.caseNarrative}...`);
   const client = getBenchSimulatorClient();
   const resp = await withVertexRetry(() =>
     client.models.generateContent({

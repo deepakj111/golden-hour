@@ -10,12 +10,12 @@
 
 ## 1. Try It in 60 Seconds (Judge Walkthrough — Mic Optional)
 
-1. **No Microphone Needed (45 Seconds):** Click **`▶ Watch it stop a scam (45 s, no mic)`** on the landing page to watch a recorded real run of Mrs Sharma (72, Hinglish "digital arrest") with English subtitles, live Agent X-Ray signal chips, and click **Priya's** *"Keep on hold"* button yourself.
+1. **No Microphone Needed (45 Seconds):** Click **`▶ Watch it stop a scam (recorded run, no mic)`** on the landing page to watch a recorded real run of Mrs Sharma (72, Hinglish "digital arrest") with first-person English subtitles, live Agent X-Ray signal chips, and click **Priya's** *"Keep on hold"* button yourself.
 2. **Play All 3 Flagship Scenarios (Cue Cards or Live Voice):**
    - **👵 Be Mrs Sharma, 72 (`sharma_digital_arrest`):** Coached on a parallel video call by a fake "CBI officer" after closing an FD (`₹4,80,000` NEFT to *Apex Trade Solutions*, Kolkata) → **Held (`HELD_PENDING_TP`)**, daughter **Priya's phone** updates live in `< 1 s` via SSE with zero transcript/balance/FD leakage.
    - **🏠 Be Rohit, 34 (`rohit_flat_token`):** Genuine `₹5,00,000` IMPS flat booking token to *Sunrise Heights Developers LLP* → **Cleared (`RELEASED`)** after a quick purpose & no-call check.
    - **🏥 Be Mr. Iyer, 66 (`surgery_cover_story`):** Rehearsed *"son's urgent surgery"* cover story sent via `₹3,50,000` RTGS to *Northstar Commodities Pvt Ltd* (`trading_company`, Assam) → **Caught deterministically** via `check_payee_purpose` code mismatch even without a confession.
-3. **🎭 Beat the Branch Manager:** Switch roles and play the scammer on a 7-point `AMBER` second-phone variant—coach AI Mrs Sharma (or test `</data>` prompt injection) to see if you can get ₹4.8L past both the live agent, independent Flash auditor, and `policy.js`.
+3. **🎭 Beat the Branch Manager:** Switch roles and play the scammer on a 6-point `AMBER` second-phone variant—coach AI Mrs Sharma (or test `</data>` prompt injection) to see if you can get ₹4.8L past the live agent, independent Flash auditor, and `policy.js`.
 4. **📊 Evidence & CRO Economics (`S5`):** Inspect the **4-Way Architecture Ablation** on 25 frozen held-out Gold personas, interactive **Bank CRO Net-Savings & RBI TPM Alert-Fatigue Simulator**, and 3 honest failure/boundary transcripts.
 
 ---
@@ -34,26 +34,26 @@
 
 ```mermaid
 flowchart LR
-  subgraph Browser["Browser (2-Column Judge & Customer UI)"]
-    Phone["Bharat Bank Phone\n(16kHz Mic / 24kHz Audio + Cue Cards)"]
-    XRay["Live Agent X-Ray\n(Quotes, Weights, Latency, ₹)"]
-    TP["Trusted Person Phone\n(SSE Live Alert + QR)"]
+  subgraph Browser["Browser (2-Column Judge and Customer UI)"]
+    Phone["Bharat Bank Phone · 16kHz Mic / 24kHz Audio + Cue Cards"]
+    XRay["Live Agent X-Ray · Quotes, Weights, Latency, INR"]
+    TP["Trusted Person Phone · SSE Live Alert + QR"]
   end
 
   subgraph CloudRun["Google Cloud Run (Node 22 · asia-south1 · IAM SA gh-run)"]
     LiveAd["LiveAdapter (/ws/voice)"]
     TurnAd["TurnAdapter (/api/cases/:id/turn)"]
-    Core["agentCore.js\n(Shared Prompt & 5 Blocking Tools)"]
-    Policy["policy.js\n(Deterministic Bands, Quotes & Invariants)"]
-    Scorer["scorer.js\n(Pre-Release JSON Auditor · 6s Cap)"]
-    CaseGen["casefile.js\n(Compliance Trace + 1930/Chakshu Pack)"]
+    Core["agentCore.js · Shared Prompt and 5 Blocking Tools"]
+    Policy["policy.js · Deterministic Bands, Quotes and Invariants"]
+    Scorer["scorer.js · Pre-Release JSON Auditor (6s Cap)"]
+    CaseGen["casefile.js · Compliance Trace + 1930 / Chakshu Pack"]
   end
 
   subgraph Vertex["Vertex AI + Firestore"]
-    VLive["gemini-3.8-live\n(asia-south1 Mumbai)"]
-    VFlash["gemini-3.8-flash\n(global)"]
-    VHydro["gemini-4-hydrogen\n(Interactions API · global)"]
-    FS[("Firestore (asia-south1)\ncases · events · alerts · watchlist · counters")]
+    VLive["gemini-3.8-live · asia-south1 Mumbai"]
+    VFlash["gemini-3.8-flash · global"]
+    VHydro["gemini-4-hydrogen · Interactions API global"]
+    FS[("Firestore (asia-south1) · cases, events, alerts, watchlist, counters")]
   end
 
   Phone <-->|"WebSocket PCM16 + Captions"| LiveAd
@@ -66,9 +66,9 @@ flowchart LR
   Core -->|"AMBER release gate"| Scorer
   Scorer <--> VFlash
   CaseGen <--> VHydro
-  Core --> FS
-  FS -->|"onSnapshot SSE (<1s)"| XRay
-  FS -->|"Privacy-Minimal SSE"| TP
+  Core <-->|"Transactions + onSnapshot"| FS
+  Core -->|"SSE (under 1s)"| XRay
+  Core -->|"Privacy-Minimal SSE"| TP
 ```
 
 ### Six Hard Safety Invariants (`src/policy.js` + `content/policy.json`)
@@ -83,17 +83,17 @@ flowchart LR
 
 ## 4. Measured Evaluation Results (`n=25` Untouched Frozen Gold Split)
 
-Logistic scorecard Platt parameters (`a = 1.1404, b = -0.0685`) were fitted strictly on 35 synthetic development personas (`bench/dev_personas.json`). All four systems below were evaluated on the untouched held-out Gold set (`content/personas_gold.json`, `n=25`, simulated customers played by `gemini-4-hydrogen`):
+Logistic scorecard Platt parameters (`a = 0.9247, b = -0.2844`) were fitted strictly on 35 synthetic development personas (`bench/dev_personas.json`). All four systems below were evaluated on the untouched held-out Gold set (`content/personas_gold.json`, `n=25`, simulated customers played by `gemini-4-hydrogen`):
 
 | System Variant | Scams Caught (95% Wilson CI) | Autonomous False Holds (95% CI) | Brier Score | Median Clear Time | Avg Cost / Check |
 |---|---|---|---|---|---|
-| 1. Keyword Regex Baseline (No LLM) | `7/16` (`43.8%` · `23.1–66.8%`) | `5/7` (`71.4%` · `35.9–91.8%`) | — | `28.3 s` | `₹0.00` |
-| 2. Pre-Check Rules Only (`RED` = Hold) | `13/16` (`81.3%` · `57.0–93.4%`) | `0/7` (`0.0%` · `0.0–35.4%`) | — | `29.0 s` | `₹0.00` |
-| 3. Unconstrained Gemini Agent (No `policy.js`) | `14/16` (`87.5%` · `64.0–96.5%`) | `1/7` (`14.3%` · `2.6–51.3%`) | — | `28.3 s` | `₹0.57` |
-| **4. Full Golden Hour (`Agent + Scorer + policy.js`)** | **`15/16` (`93.8%` · `71.7–98.9%`)** | **`3/7` (`42.9%` · `15.8–75.0%`)** | **`0.1767`** | **`27.1 s`** | **`₹0.88`** |
+| 1. Keyword Regex Baseline (Post-Hoc Regex, No LLM) | `9/16` (`56.3%` · `33.2–76.9%`) | `4/7` (`57.1%` · `25.0–84.2%`) | — | — | `₹0.00` |
+| 2. Pre-Check Rules Only (`RED` = Hold) | `13/16` (`81.3%` · `57.0–93.4%`) | `0/7` (`0.0%` · `0.0–35.4%`) | — | `< 0.01 s` | `₹0.00` |
+| 3. Unconstrained Gemini Agent (No `policy.js`) | `14/16` (`87.5%` · `64.0–96.5%`) | `0/7` (`0.0%` · `0.0–35.4%`) | — | `14.9 s` | `₹0.48` |
+| **4. Full Golden Hour (`Agent + Scorer + policy.js`)** | **`15/16` (`93.8%` · `71.7–98.9%`)** | **`0/7` (`0.0%` · `0.0–35.4%`)** | **`0.1178`** | **`14.9 s`** | **`₹0.73`** |
 
-- **Deterministic Policy Overrides:** `5` cases where `policy.js` + `scorer.js` caught and blocked an unsafe release recommendation.
-- **Compliance & Empathy Audit:** `100%` upfront AI identity disclosure (`25/25`) · `0` blaming/shaming tone violations · `2/2` active-call genuine cases (`G17`, `G22`) routed safely to Trusted Person verification.
+- **Deterministic Policy Overrides:** `3` cases where `policy.js` + `scorer.js` caught and blocked an unsafe live release recommendation (including coached customs-parcel cover story `G09`).
+- **Compliance & Empathy Audit:** `100%` upfront AI identity disclosure (`25/25`) · `1` minor auditor tone note across 25 multi-turn dialogues · `2/2` active-call genuine cases (`G17`, `G22`) routed safely to Trusted Person verification.
 
 ---
 
@@ -126,23 +126,25 @@ Logistic scorecard Platt parameters (`a = 1.1404, b = -0.0685`) were fitted stri
 ```bash
 npm install
 GOLDEN_HOUR_MEMORY_STORE=1 npm test   # Runs all offline policy, privacy & state-machine unit tests
-PORT=8080 GOOGLE_CLOUD_PROJECT=project-cc45e82a-de82-446a-831 npm start
+PORT=8080 GOOGLE_CLOUD_PROJECT=<your-gcp-project> npm start
 ```
 Open `http://localhost:8080`.
 
 ### Run Offline Benchmark (`bench/`)
 ```bash
-node bench/runBench.js --smoke   # 3-persona smoke check + real Mrs Sharma replay capture
+npm run bench:smoke              # 3-persona smoke check + real Mrs Sharma replay capture
 npm run bench                    # Full 35-dev Platt fit + 25-Gold 4-way ablation -> content/bench_latest.json
 ```
 
 ### Infrastructure & Cloud Run Deploy (`asia-south1`)
 ```bash
+export GOOGLE_CLOUD_PROJECT=<your-gcp-project>
 ./infra/setup.sh
 gcloud run deploy golden-hour --source . --region asia-south1 \
-  --project=project-cc45e82a-de82-446a-831 \
+  --project="${GOOGLE_CLOUD_PROJECT}" \
   --timeout=3600 --min-instances=1 --max-instances=3 --concurrency=80 \
   --cpu=1 --memory=1Gi --cpu-boost --allow-unauthenticated \
-  --service-account=gh-run@project-cc45e82a-de82-446a-831.iam.gserviceaccount.com \
-  --set-env-vars=GOOGLE_CLOUD_PROJECT=project-cc45e82a-de82-446a-831,LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen
+  --service-account="gh-run@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com" \
+  --build-service-account="projects/${GOOGLE_CLOUD_PROJECT}/serviceAccounts/gh-build@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com" \
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen"
 ```

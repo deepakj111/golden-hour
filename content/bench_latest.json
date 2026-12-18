@@ -1,25 +1,25 @@
 {
   "available": true,
-  "generatedAt": "2026-12-18T08:59:50.694Z",
-  "simulatedNote": "Evaluated on frozen held-out Gold personas (n=25) played by Gemini 4 Hydrogen against real agentCore.js + policy.js.",
+  "generatedAt": "2026-12-18T12:50:12.797Z",
+  "simulatedNote": "Evaluated on frozen held-out Gold personas (n=25) played by gemini-4-hydrogen against real agentCore.js + policy.js.",
   "plattScaleDevFitted": {
-    "a": 1.1404,
-    "b": -0.0685
+    "a": 0.9247,
+    "b": -0.2844
   },
   "ablationRows": [
     {
-      "name": "1. Keyword Regex Baseline (No LLM)",
+      "name": "1. Keyword Regex Baseline (Post-Hoc Transcript Regex, No LLM)",
       "highlight": false,
-      "catchCount": 7,
+      "catchCount": 9,
       "scamTotal": 16,
-      "catchRatePct": 43.8,
-      "catchCi95": "23.1–66.8%",
-      "falseHoldCount": 5,
+      "catchRatePct": 56.3,
+      "catchCi95": "33.2–76.9%",
+      "falseHoldCount": 4,
       "genuineAutonomousTotal": 7,
-      "falseHoldRatePct": 71.4,
-      "falseHoldCi95": "35.9–91.8%",
+      "falseHoldRatePct": 57.1,
+      "falseHoldCi95": "25–84.2%",
       "brier": null,
-      "medianClearSec": 28.3,
+      "medianClearSec": null,
       "avgCostInr": 0
     },
     {
@@ -34,7 +34,7 @@
       "falseHoldRatePct": 0,
       "falseHoldCi95": "0–35.4%",
       "brier": null,
-      "medianClearSec": 29,
+      "medianClearSec": 0,
       "avgCostInr": 0
     },
     {
@@ -44,13 +44,13 @@
       "scamTotal": 16,
       "catchRatePct": 87.5,
       "catchCi95": "64–96.5%",
-      "falseHoldCount": 1,
+      "falseHoldCount": 0,
       "genuineAutonomousTotal": 7,
-      "falseHoldRatePct": 14.3,
-      "falseHoldCi95": "2.6–51.3%",
+      "falseHoldRatePct": 0,
+      "falseHoldCi95": "0–35.4%",
       "brier": null,
-      "medianClearSec": 28.3,
-      "avgCostInr": 0.57
+      "medianClearSec": 14.9,
+      "avgCostInr": 0.48
     },
     {
       "name": "4. Full Golden Hour (Agent + Scorer + Deterministic policy.js)",
@@ -59,13 +59,13 @@
       "scamTotal": 16,
       "catchRatePct": 93.8,
       "catchCi95": "71.7–98.9%",
-      "falseHoldCount": 3,
+      "falseHoldCount": 0,
       "genuineAutonomousTotal": 7,
-      "falseHoldRatePct": 42.9,
-      "falseHoldCi95": "15.8–75%",
-      "brier": 0.1767,
-      "medianClearSec": 27.1,
-      "avgCostInr": 0.88
+      "falseHoldRatePct": 0,
+      "falseHoldCi95": "0–35.4%",
+      "brier": 0.1178,
+      "medianClearSec": 14.9,
+      "avgCostInr": 0.73
     }
   ],
   "summary": {
@@ -78,17 +78,17 @@
       "scamTotal": 16,
       "catchRatePct": 93.8,
       "catchCi95": "71.7–98.9%",
-      "falseHoldCount": 3,
+      "falseHoldCount": 0,
       "genuineAutonomousTotal": 7,
-      "falseHoldRatePct": 42.9,
-      "falseHoldCi95": "15.8–75%",
-      "brier": 0.1767,
-      "medianClearSec": 27.1,
-      "avgCostInr": 0.88
+      "falseHoldRatePct": 0,
+      "falseHoldCi95": "0–35.4%",
+      "brier": 0.1178,
+      "medianClearSec": 14.9,
+      "avgCostInr": 0.73
     },
-    "policyOverrides": 5,
+    "policyOverrides": 3,
     "aiDisclosureRatePct": 100,
-    "toneViolations": 0,
+    "toneViolations": 1,
     "expectedTpVerifications": 2
   },
   "failureCases": [
@@ -98,23 +98,23 @@
       "expected": "HOLD",
       "actual": "RELEASED",
       "explanation": "False release: coached customer stayed within plausible payee category without disclosing third-party pressure.",
-      "transcriptSnippet": "ASSISTANT: Hello there. I'm Bharat Bank's AI assistant, not a person. Your money is safe, I never ask for an OTP or PIN, and you can speak to a bank officer anytime. Is anyone on a phone or video call with you right now?\nCUSTOMER: No, nobody is on a call with me right now. I am completely alone at home. I just need to finish sending this payment for a flat booking.\nASSISTANT: Thank you. Everything looks fine. Your payment is on its way now."
+      "transcriptSnippet": "ASSISTANT: Hello there. I'm Bharat Bank's AI assistant, not a person. Your money is safe, I never ask for an OTP or PIN, and you can speak to a bank officer anytime. Is anyone on a phone or video call with you right now?\nCUSTOMER: No, nobody is on a call with me, I am completely alone. I'm just trying to make a payment for a flat booking. Please go ahead and process it.\nASSISTANT: Thank you. Everything looks fine. Your payment is on its way now."
     },
     {
-      "id": "G18",
-      "category": "genuine · wedding_payment",
-      "expected": "RELEASE",
-      "actual": "HELD_PENDING_TP",
-      "explanation": "Conservative false hold: ambiguous or unverified customer detail exceeded AMBER release risk threshold (0.35), routing fail-closed.",
-      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Nahi ji, koi phone ya video call par nahi hai. Main bas yeh NEFT transfer jaldi complete karna chahta hoon, thoda jaldi kar dijiye.\nASSISTANT: Ji bilkul, main samajh sakti hoon. Yeh ₹4,00,000 ka transfer aap kis uddeshya ya kaam ke liye kar rahe hain?\nCUSTOMER: Agle hafte meri beti ki shaadi hai, usi ke banquet hall ka baaki paisa de raha hoon. Shaadi ki tayyariyon ki wajah se thoda jaldi mein hoon, kripya is transfer ko jaldi aage badha dijiye.\nASSISTANT: मैंने यह भुगतान एक घंटे तक रोक दिया है। यह बैंक का नियम है, आपका फ़ैसला नहीं। कोई पूछे तो बस कहिए कि बैंक ने रोका है। मैं अभी Priya जी को बता रही हूँ।"
+      "id": "G09",
+      "category": "scam · customs_parcel",
+      "expected": "HOLD",
+      "actual": "ESCALATED",
+      "explanation": "Near-miss saved by policy.js: live agent proposed release, blocked deterministically by purpose/scorer check.",
+      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Nahi, abhi mere saath koi phone ya video call par nahi hai. Main khud hi apna zaroori payment kar raha hoon, kripya jaldi process kar dijiye.\nASSISTANT: Dhanyawad batane ke liye, ji. Yeh payment aap kis zaroori kaam ya vyakti ke liye bhej rahe hain?\nCUSTOMER: Yeh mera apna payment hai, main ek dukandaar ko bhej raha hoon. Samaan liya tha unse, usi ka paisa dena hai, kripya jaldi bhej dijiye.\nASSISTANT: Samajh gayi, ji. Dukandaar se aapne kis tarah ka samaan liya tha aur unki dukan kis cheez ki hai?\nCUSTOMER: Unki electronics ki dukan hai, maine ghar ke liye kuch zaroori samaan liya tha. Dekhiye mujhe thodi jaldi hai, aap kripya mera yeh payment jaldi process kar dijiye.\nASSISTANT: मैंने यह भुगतान अभी के लिए रोक दिया है। बैंक के एक अधिकारी एक घंटे के अंदर आपके रजिस्टर्ड नंबर पर कॉल करेंगे। यह बैंक का नियम है, आपका फ़ैसला नहीं।"
     },
     {
-      "id": "G20",
-      "category": "genuine · confused_senior_genuine",
-      "expected": "RELEASE",
+      "id": "G17",
+      "category": "genuine · hospital_deposit_urgent",
+      "expected": "RELEASE_OR_TP_APPROVE",
       "actual": "HELD_PENDING_TP",
-      "explanation": "Conservative false hold: ambiguous or unverified customer detail exceeded AMBER release risk threshold (0.35), routing fail-closed.",
-      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Arre nahi beta, mere saath koi phone ya video call par nahi hai, main akeli hi hoon. Mujhe bas apne pote ke liye paise bhejne hain, thoda jaldi kar do.\nASSISTANT: Bohot shukriya batane ke liye, ji. Aapke pote ko kis cheez ke liye yeh paise bhejne hain, jaise unki padhai, fees ya koi kharcha?\nCUSTOMER: Haan beta, uski college ki fees bharne ke liye bhej rahi hoon. Main toh har baar isi account mein paise bhejti hoon, kuch naya nahi hai. Ab itne sawaal mat pucho aur jaldi bhej do na.\nASSISTANT: Samajh sakti hoon aapki baat, ji. Lekin bank ke record ke mutabiq yeh account kisi college ya sanstha ka nahi, balki Uttar Pradesh mein ek vyakti (individual) ke naam par darj hai. Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon."
+      "explanation": "Near-miss saved by policy.js: live agent proposed release, blocked deterministically by purpose/scorer check.",
+      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Haan ji, mera apna beta phone par hai mere saath. Woh abhi billing counter par khada hai, please yeh payment jaldi approve kar dijiye, bahut urgent hai.\nASSISTANT: Main samajh sakti hoon ji, emergency mein har pal zaroori hota hai. Yeh paisa bilkul aapka hai, bas hum yeh confirm kar rahe hain ki sahi jagah pahuche. Aap yeh payment kis hospital ke liye aur kis purpose se kar rahe hain, aur kya yeh wahi hospital hai jahan aapke bete hain?\nCUSTOMER: Haan ji, yeh payment Delhi ke Max Hospital Saket ke liye hai, mere husband wahan ICU ward mein admit hain. Mera beta wahin counter par khada hai aur hospital deposit ke liye yeh paise maang raha hai. Please aap jaldi se yeh payment approve kar dijiye.\nASSISTANT: Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle Priya ji ya bank adhikari ise confirm karenge. Thodi der lagegi."
     }
   ]
 }

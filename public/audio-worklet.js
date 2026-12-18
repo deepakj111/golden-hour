@@ -6,18 +6,22 @@
  */
 
 class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
+  /**
+   * Initializes the 640-sample (40 ms @ 16 kHz) output buffer and persistent RMS accumulator.
+   */
   constructor() {
     super();
     this.targetRate = 16000;
-    this.frameSamples = 640; // 40 ms @ 16 kHz
+    this.frameSamples = 640;
     this.outBuffer = new Int16Array(this.frameSamples);
     this.outIndex = 0;
     this.readPos = 0;
+    this.sumSq = 0;
   }
 
   /**
    * Downsamples incoming mono Float32 channel data via linear interpolation and emits
-   * 640-sample Int16 PCM buffers + RMS level to the main thread.
+   * 640-sample Int16 PCM buffers + accurate 40 ms RMS level to the main thread.
    * @param {Float32Array[][]} inputs - WebAudio input channels.
    * @returns {boolean} True to keep processor alive.
    */
@@ -29,7 +33,6 @@ class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
 
     const ch = input[0];
     const ratio = sampleRate / this.targetRate;
-    let sumSq = 0;
 
     while (this.readPos < ch.length) {
       const idx = Math.floor(this.readPos);
@@ -38,14 +41,14 @@ class Pcm16DownsamplerProcessor extends AudioWorkletProcessor {
       const s1 = idx + 1 < ch.length ? ch[idx + 1] : s0;
       const sample = s0 + frac * (s1 - s0);
       const clamped = Math.max(-1, Math.min(1, sample));
-      sumSq += clamped * clamped;
+      this.sumSq += clamped * clamped;
 
       this.outBuffer[this.outIndex++] =
         clamped < 0 ? Math.round(clamped * 0x8000) : Math.round(clamped * 0x7fff);
 
       if (this.outIndex >= this.frameSamples) {
-        const rms = Math.sqrt(sumSq / this.frameSamples);
-        sumSq = 0;
+        const rms = Math.sqrt(this.sumSq / this.frameSamples);
+        this.sumSq = 0;
         const copy = new Int16Array(this.outBuffer);
         this.port.postMessage(
           { pcmBuffer: copy.buffer, rms },

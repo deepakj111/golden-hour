@@ -1,13 +1,18 @@
 /**
  * @file src/casefile.js
  * @description Generates bank-grade auditable case narratives on Vertex `gemini-4-hydrogen`
- * (`interactions.create` at `global`, `store: false` for Zero Data Retention), verified
- * RBI Nov/Dec 2026 + DPDP compliance traces, pre-debit Chakshu / Stop-Switch actions,
- * and post-debit 1930 / cybercrime.gov.in CFCFRMS complaint prefills.
+ * (`interactions.create` with `{ maxRetries: 0 }` and 4.5s timeout so DSQ throttling never
+ * stalls S4, failing over to multi-region `'us'` Hydrogen then `gemini-3.8-flash`), plus
+ * verified RBI Nov/Dec 2026 + DPDP s.5/s.6/s.8 traces and gated 1930/Chakshu packs.
  */
 
 import { CONFIG } from './config.js';
-import { getGlobalClient, computeUsageCost, withVertexRetry } from './genaiClients.js';
+import {
+  getGlobalClient,
+  getGenAIClient,
+  computeUsageCost,
+  generateFlashWithRegionalFallback
+} from './genaiClients.js';
 import { getCase, updateCaseTransactional } from './store.js';
 import { recordCaseUsage } from './agentCore.js';
 import { sanitizePromptField } from './sanitize.js';
@@ -21,12 +26,27 @@ const CASE_NARRATIVE_SYSTEM = [
   '3. Evidence (signal -> quote -> turn)',
   '4. Decision and who decided (rule / AI recommendation / trusted person / officer)',
   '5. Customer-care notes (tone, distress, whether a human was offered)',
-  '6. Recommended next steps (e.g. Chakshu / I4C Suspect Registry report, RBI Stop Switch, follow-up call, or 1930 report if earlier funds moved)',
+  '6. Recommended next steps (e.g. no action if cleared; or I4C Suspect Registry, DoT Chakshu, RBI Stop Switch, follow-up call, and 1930 report if earlier funds moved)',
   'Keep strictly under 230 words. Never include account balance, FD principal details, or any data beyond the supplied JSON record.'
 ].join('\n');
 
+const CLEARED_STATES = new Set(['RELEASED', 'RELEASED_BY_TP', 'RELEASED_BY_HUMAN']);
+
 /**
- * Builds a deterministic, factual fallback case narrative if Hydrogen is unreachable.
+ * Formats a nullable disclosure timestamp cleanly (`"1.8s"` vs `"N/A (auto-cleared)"`).
+ * @param {number|null|undefined} sec - Disclosure elapsed seconds.
+ * @param {string} state - Current case state.
+ * @returns {string} Human-readable disclosure label.
+ */
+function formatDisclosureSec(sec, state) {
+  if (sec !== null && sec !== undefined && Number.isFinite(Number(sec))) {
+    return `${sec}s`;
+  }
+  return state === 'RELEASED' ? 'pre-check / N/A' : 'on pause card';
+}
+
+/**
+ * Builds a deterministic, factual fallback case narrative if Vertex text endpoints are unavailable.
  * @param {Record<string, any>} caseDoc - Case document.
  * @returns {string} Structured plain-text case summary.
  */
@@ -40,20 +60,56 @@ export function buildDeterministicNarrative(caseDoc) {
       .map((s) => `- ${s.type} (conf ${s.confidence}, turn ${s.turn ?? '?'}): "${s.quote}"`)
       .join('\n') || '- None recorded.';
 
+  const isCleared = CLEARED_STATES.has(state);
   return [
     `1. Summary: Pre-debit safety check ran on a ₹${amt} ${caseDoc.payment?.rail || 'NEFT'} transfer to ${payee} (initial band: ${caseDoc.initialBand}, final band: ${caseDoc.band}). Outcome: ${state}.`,
-    `2. Timeline: Created ${caseDoc.createdAt} · AI disclosed at ${caseDoc.compliance?.aiDisclosedAtSec ?? 0}s · Finalized (${state}) via ${by}.`,
+    `2. Timeline: Created ${caseDoc.createdAt} · AI disclosed (${formatDisclosureSec(caseDoc.compliance?.aiDisclosedAtSec, state)}) · Finalized (${state}) via ${by}.`,
     `3. Evidence:\n${sigLines}`,
     `4. Decision: ${state}, decided by ${by}. ${caseDoc.decision?.policyOverrodeLive ? 'Policy overrode live release recommendation.' : ''}`,
-    `5. Customer-care notes: Language=${caseDoc.customer?.language || 'en'}; human officer option disclosed=${caseDoc.compliance?.humanOfferedAtSec !== null ? 'yes' : 'on pause screen'}.`,
-    `6. Recommended next steps: ${state === 'RELEASED' ? 'No further action; funds cleared.' : 'Maintain shadow hold, verify customer off-call welfare, and submit beneficiary metadata to I4C Suspect Registry / Chakshu if coercion confirmed.'}`
+    `5. Customer-care notes: Language=${caseDoc.customer?.language || 'en'}; human officer option disclosed (${formatDisclosureSec(caseDoc.compliance?.humanOfferedAtSec, state)}).`,
+    `6. Recommended next steps: ${isCleared ? 'No further action; genuine transfer cleared.' : 'Maintain shadow hold, verify customer off-call welfare, and submit beneficiary A/C to I4C Suspect Registry / scammer caller number to DoT Chakshu if coercion confirmed.'}`
   ].join('\n\n');
 }
 
 /**
+ * Attempts a fast single-shot `interactions.create` call on `gemini-4-hydrogen` with Speakeasy
+ * internal retries disabled (`{ maxRetries: 0 }`) and an explicit timeout cap.
+ * @param {string} location - Vertex location ('global' or 'us').
+ * @param {string} inputPayload - Sanitized `<data>` JSON prompt.
+ * @param {number} timeoutMs - Hard timeout in milliseconds.
+ * @returns {Promise<any>} Interaction response.
+ */
+async function tryHydrogenOnce(location, inputPayload, timeoutMs) {
+  const client = location === CONFIG.models.vertexLocation ? getGlobalClient() : getGenAIClient(location);
+  let timerId = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timerId = setTimeout(() => reject(new Error('HYDROGEN_TIMEOUT')), timeoutMs);
+  });
+  try {
+    const res = await Promise.race([
+      client.interactions.create(
+        {
+          model: CONFIG.models.caseNarrative,
+          system_instruction: CASE_NARRATIVE_SYSTEM,
+          input: inputPayload,
+          store: false,
+          generation_config: { thinking_level: 'low' }
+        },
+        { maxRetries: 0 }
+      ),
+      timeoutPromise
+    ]);
+    clearTimeout(timerId);
+    return res;
+  } catch (err) {
+    clearTimeout(timerId);
+    throw err;
+  }
+}
+
+/**
  * Generates and caches the `<250`-word neutral fraud-ops narrative using `gemini-4-hydrogen`
- * via the Vertex Interactions API (`store: false`). Awaited inside the HTTP request so Cloud Run
- * CPU throttling never freezes background generation.
+ * (`global` -> `'us'`), failing over cleanly within ~4.5s to `gemini-3.8-flash` on DSQ 429s.
  * @param {string} caseId - Case identifier.
  * @returns {Promise<{ narrative: string, generatedBy: string, latencyMs: number }>} Narrative result.
  */
@@ -68,7 +124,6 @@ export async function generateCaseNarrative(caseId) {
     };
   }
 
-  // Strip FD closure minutes and balances before passing to Hydrogen (`PLAN.md` + `prompts_scorer_and_bench.md`)
   const safeRecord = {
     caseId: caseDoc.id,
     createdAt: caseDoc.createdAt,
@@ -104,117 +159,127 @@ export async function generateCaseNarrative(caseId) {
     scorerToneIssues: caseDoc.scorer?.tone_issues_by_assistant || []
   };
 
+  const inputPayload = `<data>\n${JSON.stringify(safeRecord, null, 2)}\n</data>`;
   const t0 = Date.now();
-  try {
-    const client = getGlobalClient();
-    const interaction = await withVertexRetry(() =>
-      client.interactions.create({
+
+  // Try Hydrogen on `global`, then multi-region `'us'` (`{ maxRetries: 0 }`, 4.5s cap)
+  for (const loc of [CONFIG.models.vertexLocation, CONFIG.models.caseNarrativeFallbackLocation]) {
+    try {
+      const interaction = await tryHydrogenOnce(loc, inputPayload, CONFIG.limits.hydrogenTimeoutMs);
+      const text = String(interaction.output_text || '').trim();
+      if (!text) throw new Error('Empty Hydrogen output');
+
+      const latencyMs = Date.now() - t0;
+      const usage = computeUsageCost(CONFIG.models.caseNarrative, interaction.usage);
+      if (usage.totalTokens > 0) {
+        await recordCaseUsage(caseId, usage);
+      }
+
+      logGeminiCall({
+        component: 'casefile_narrative',
+        caseId,
         model: CONFIG.models.caseNarrative,
-        system_instruction: CASE_NARRATIVE_SYSTEM,
-        input: `<data>\n${JSON.stringify(safeRecord, null, 2)}\n</data>`,
-        store: false,
-        generation_config: { thinking_level: 'low' }
-      })
-    );
+        location: loc,
+        latencyMs,
+        tokens: usage.totalTokens,
+        costInr: usage.costInr
+      });
 
-    const text = String(interaction.output_text || '').trim() || buildDeterministicNarrative(caseDoc);
-    const latencyMs = Date.now() - t0;
-    const usage = computeUsageCost(CONFIG.models.caseNarrative, interaction.usage);
+      await updateCaseTransactional(caseId, (draft) => {
+        draft.narrative = {
+          text,
+          generatedBy: CONFIG.models.caseNarrative,
+          location: loc,
+          latencyMs,
+          generatedAt: new Date().toISOString()
+        };
+        draft.modelVersions.narrativeUsed = CONFIG.models.caseNarrative;
+        return draft;
+      });
 
+      return { narrative: text, generatedBy: CONFIG.models.caseNarrative, latencyMs };
+    } catch (hErr) {
+      logEvent('WARNING', 'casefile_hydrogen_attempt_skipped', {
+        caseId,
+        location: loc,
+        error: String(hErr?.message || hErr)
+      });
+    }
+  }
+
+  // Fast Flash fallback with thinking disabled (~1.1s) + full Gemini call logging
+  try {
+    const fT0 = Date.now();
+    const { response, modelUsed, locationUsed } = await generateFlashWithRegionalFallback({
+      contents: inputPayload,
+      config: {
+        systemInstruction: CASE_NARRATIVE_SYSTEM,
+        temperature: 0.2,
+        thinkingConfig: { thinkingBudget: 0 }
+      }
+    });
+
+    const flashText = String(response.text || '').trim() || buildDeterministicNarrative(caseDoc);
+    const totalLatencyMs = Date.now() - t0;
+    const usage = computeUsageCost(modelUsed, response.usageMetadata);
     if (usage.totalTokens > 0) {
       await recordCaseUsage(caseId, usage);
     }
 
     logGeminiCall({
-      component: 'casefile_narrative',
+      component: 'casefile_narrative_fallback',
       caseId,
-      model: CONFIG.models.caseNarrative,
-      location: CONFIG.models.vertexLocation,
-      latencyMs,
+      model: modelUsed,
+      location: locationUsed,
+      latencyMs: Date.now() - fT0,
       tokens: usage.totalTokens,
       costInr: usage.costInr
     });
 
+    const badgeLabel = `${modelUsed} (DSQ failover from ${CONFIG.models.caseNarrative})`;
     await updateCaseTransactional(caseId, (draft) => {
       draft.narrative = {
-        text,
-        generatedBy: CONFIG.models.caseNarrative,
+        text: flashText,
+        generatedBy: badgeLabel,
+        latencyMs: totalLatencyMs,
+        generatedAt: new Date().toISOString()
+      };
+      draft.modelVersions.narrativeUsed = modelUsed;
+      return draft;
+    });
+    return { narrative: flashText, generatedBy: badgeLabel, latencyMs: totalLatencyMs };
+  } catch (flashErr) {
+    const latencyMs = Date.now() - t0;
+    logEvent('WARNING', 'casefile_fallback_deterministic', {
+      caseId,
+      latencyMs,
+      error: String(flashErr?.message || flashErr)
+    });
+    const fallbackText = buildDeterministicNarrative(caseDoc);
+    await updateCaseTransactional(caseId, (draft) => {
+      draft.narrative = {
+        text: fallbackText,
+        generatedBy: 'deterministic-fallback',
         latencyMs,
         generatedAt: new Date().toISOString()
       };
       return draft;
     });
-
-    return { narrative: text, generatedBy: CONFIG.models.caseNarrative, latencyMs };
-  } catch (err) {
-    logEvent('WARNING', 'casefile_hydrogen_throttled_trying_flash', {
-      caseId,
-      error: String(err?.message || err)
-    });
-    try {
-      const client = getGlobalClient();
-      const flashResp = await withVertexRetry(
-        () =>
-          client.models.generateContent({
-            model: CONFIG.models.flash,
-            contents: `<data>\n${JSON.stringify(safeRecord, null, 2)}\n</data>`,
-            config: {
-              systemInstruction: CASE_NARRATIVE_SYSTEM,
-              temperature: 0.2
-            }
-          }),
-        { retries: 2, baseDelayMs: 900 }
-      );
-      const flashText = String(flashResp.text || '').trim() || buildDeterministicNarrative(caseDoc);
-      const latencyMs = Date.now() - t0;
-      const usage = computeUsageCost(CONFIG.models.flash, flashResp.usageMetadata);
-      if (usage.totalTokens > 0) {
-        await recordCaseUsage(caseId, usage);
-      }
-      await updateCaseTransactional(caseId, (draft) => {
-        draft.narrative = {
-          text: flashText,
-          generatedBy: CONFIG.models.flash,
-          latencyMs,
-          generatedAt: new Date().toISOString()
-        };
-        return draft;
-      });
-      return { narrative: flashText, generatedBy: CONFIG.models.flash, latencyMs };
-    } catch (flashErr) {
-      const latencyMs = Date.now() - t0;
-      logEvent('WARNING', 'casefile_fallback_deterministic', {
-        caseId,
-        latencyMs,
-        error: String(flashErr?.message || flashErr)
-      });
-      const fallbackText = buildDeterministicNarrative(caseDoc);
-      await updateCaseTransactional(caseId, (draft) => {
-        draft.narrative = {
-          text: fallbackText,
-          generatedBy: 'deterministic-fallback',
-          latencyMs,
-          generatedAt: new Date().toISOString()
-        };
-        return draft;
-      });
-      return { narrative: fallbackText, generatedBy: 'deterministic-fallback', latencyMs };
-    }
+    return { narrative: fallbackText, generatedBy: 'deterministic-fallback', latencyMs };
   }
 }
 
 /**
- * Builds the Regulatory, Privacy, and Interoperability Dossier plus Pre-Debit Chakshu
- * and Post-Debit 1930 / cybercrime.gov.in prefill templates for Screen S4.
+ * Builds the Regulatory, Privacy, and Interoperability Dossier plus gated 1930 / Suspect Registry
+ * / DoT Chakshu incident templates for Screen S4.
  * @param {Record<string, any>} caseDoc - Complete case record.
  * @returns {Record<string, any>} Structured compliance and incident response pack.
  */
 export function buildComplianceAndIncidentPack(caseDoc) {
   const amt = Number(caseDoc.payment?.amount_inr || 0).toLocaleString('en-IN');
+  const isCleared = CLEARED_STATES.has(caseDoc.state);
   const riskSignals = (caseDoc.signals || []).filter((s) => s.kind === 'risk');
-  const quotesSummary = riskSignals
-    .map((s) => `[${s.type}] "${s.quote}"`)
-    .join('; ');
+  const quotesSummary = riskSignals.map((s) => `[${s.type}] "${s.quote}"`).join('; ');
 
   const regulatoryTrace = [
     {
@@ -228,12 +293,12 @@ export function buildComplianceAndIncidentPack(caseDoc) {
     {
       framework: 'RBI Responsible AI Guidance — RAAI (Circular RBI/2026-27/327, 10 Dec 2026)',
       status: 'ALIGNED',
-      detail: `AI identity disclosed upfront (${caseDoc.compliance?.aiDisclosedAtSec ?? 0}s); human bank officer route always open; deterministic policy.js owns all monetary release/hold authority.`
+      detail: `AI identity disclosed upfront (${formatDisclosureSec(caseDoc.compliance?.aiDisclosedAtSec, caseDoc.state)}); human bank officer route always open; deterministic policy.js owns all monetary release/hold authority.`
     },
     {
-      framework: 'DPDP Act 2023 (s. 6 Itemised Consent & s. 8 Data Minimization) + DPDP Rules 2025',
+      framework: 'DPDP Act 2023 (s. 5(1) Itemised Notice, s. 6(1) Data Minimization & s. 8(5) Safeguards) + DPDP Rules 2025',
       status: 'ENFORCED',
-      detail: 'Trusted Person payload strips conversation transcripts, account balances, and FD details. Senior Autonomy Preserve routes to bank officer when family privacy is requested.'
+      detail: 'Trusted Person payload strips caseId, conversation transcripts, account balances, and FD details. Senior Autonomy Preserve routes to bank officer when family privacy is requested.'
     },
     {
       framework: 'RBI Payment System Data Localization (6 Apr 2018 Circular)',
@@ -242,20 +307,27 @@ export function buildComplianceAndIncidentPack(caseDoc) {
     }
   ];
 
-  const prefill1930 = [
-    '=== NCRP 1930 / CYBERCRIME.GOV.IN INCIDENT REPORT (PRE-FILLED) ===',
-    `Incident Category : Online Financial Fraud / Impersonation & Coerced Push Payment`,
-    `Incident Timestamp: ${caseDoc.createdAt}`,
-    `Bank & Channel    : Bharat Bank Digital App (${caseDoc.payment?.rail || 'NEFT'})`,
-    `Intercepted Amount: ₹${amt} (Status: ${caseDoc.state} — ₹0 debited on this held leg; report any earlier debited tranches with UTR below)`,
-    `Suspect Beneficiary Name   : ${caseDoc.payee?.name || 'Unknown'} (NPCI BANL Verified)`,
-    `Suspect Account / IFSC City: ${caseDoc.payee?.account || 'XXXX'} · ${caseDoc.payee?.city || ''}, ${caseDoc.payee?.state || ''}`,
-    `Suspect Entity Profile     : ${caseDoc.payee?.type || 'unknown'} (Account age: ${caseDoc.payee?.account_age_days ?? '?'} days)`,
-    `Coercion Indicators Quoted : ${quotesSummary || 'High-risk pre-debit behavioural telemetry'}`,
-    `Action Requested           : (1) Flag suspect beneficiary in I4C National Cybercrime Suspect Registry / Chakshu; (2) If earlier UTR transfers occurred, initiate immediate CFCFRMS lien freeze.`
-  ].join('\n');
+  // Omit suspect-beneficiary cybercrime report on genuine cleared transfers
+  const prefill1930 = isCleared
+    ? null
+    : [
+        '=== CYBERCRIME INCIDENT & SUSPECT REGISTRY PACK (PRE-FILLED) ===',
+        'Incident Category : Online Financial Fraud / Impersonation & Coerced Push Payment',
+        `Incident Timestamp: ${caseDoc.createdAt}`,
+        `Bank & Channel    : Bharat Bank Digital App (${caseDoc.payment?.rail || 'NEFT'})`,
+        `Intercepted Amount: ₹${amt} (Status: ${caseDoc.state} — ₹0 debited on this held leg)`,
+        `Beneficiary Legal Name (NPCI BANL): ${caseDoc.payee?.name || 'Unknown'}`,
+        `Beneficiary Account / City        : ${caseDoc.payee?.account || 'XXXX'} · ${caseDoc.payee?.city || ''}, ${caseDoc.payee?.state || ''}`,
+        `Beneficiary Entity Profile        : ${caseDoc.payee?.type || 'unknown'} (Account age: ${caseDoc.payee?.account_age_days ?? '?'} days)`,
+        `Coercion Indicators Quoted        : ${quotesSummary || 'High-risk pre-debit behavioural telemetry'}`,
+        'Recommended Reporting Actions:',
+        '  1. MHA / I4C National Cybercrime Suspect Registry: Submit suspect beneficiary bank A/C + IFSC.',
+        '  2. DoT Sanchar Saathi (Chakshu): Report scammer calling / WhatsApp number (pre-financial-loss).',
+        '  3. Helpline 1930 / cybercrime.gov.in (CFCFRMS): If any earlier UTR tranche was debited, file immediately for lien freeze.'
+      ].join('\n');
 
   return {
+    isCleared,
     regulatoryTrace,
     interopBadges: {
       npciBanlName: caseDoc.payee?.name,

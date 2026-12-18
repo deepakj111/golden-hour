@@ -1,26 +1,26 @@
 {
-  "_note": "UI copy, v0.2. Missing language: hinglish falls back to en, hi falls back to en. Keys: en (English), hinglish (Roman Hindi), hi (Devanagari). Captions show hi + hinglish line under it. Never use 'FRAUD' or red on the customer's screens.",
+  "_note": "UI copy, v0.3. Missing language: hinglish falls back to en, hi falls back to en. Keys: en (English), hinglish (Roman Hindi), hi (Devanagari). Captions show hi + hinglish line under it. Never use 'FRAUD' or red on the customer's screens.",
 
   "landing": {
     "h1": { "en": "Scammers coach seniors to send their own money. Golden Hour is the bank manager who asks, \"Are you okay?\"" },
     "sub": { "en": "A live AI safety check that pauses risky transfers before debit, talks in your language, and brings in family." },
-    "cta_watch": { "en": "▶ Watch it stop a scam (45 s, no mic)" },
+    "cta_watch": { "en": "▶ Watch it stop a scam (recorded run, no mic)" },
     "cta_beat": { "en": "🎭 Beat the Branch Manager: play the scammer" },
     "cta_freeform": { "en": "Try your own payment" },
     "cards": {
       "sharma": { "en": "Be Mrs Sharma, 72: a 'CBI officer' has her on a video call" },
       "rohit": { "en": "Be Rohit, 34: a ₹5 lakh token for a flat" },
-      "surgery": { "en": "The cover story: 'it's for my son's surgery'" }
+      "surgery": { "en": "Be Mr. Iyer, 66: 'it's for my son's surgery'" }
     },
-    "bench_strip": { "en": "Tested on {n} simulated customers · scams caught {catch}% (95% CI {ci_c}) · genuine payments held {fh}% · median time to clear {clear} s · ₹{cpc} per check" },
+    "bench_strip": { "en": "Tested on {n} simulated customers · scams caught {catch}% (95% CI {ci_c}) · genuine payments held {fh}% · median clear {clear} s · ₹{cpc} per check" },
     "footer": { "en": "Simulated bank. Synthetic data, no real money. Built on Gemini Live and Vertex AI, running on Google Cloud Run." }
   },
 
   "bank_app": {
     "bank_name": "Bharat Bank",
     "new_payee_badge": { "en": "New payee · added {ago}", "hinglish": "Naya payee · {ago} pehle joda gaya", "hi": "नया प्राप्तकर्ता · {ago} पहले जोड़ा गया" },
-    "from_account": { "en": "From: Savings (FD closed {ago})", "hinglish": "Savings se (FD {ago} band hui)", "hi": "बचत खाते से (FD {ago} बंद हुई)" },
-    "swipe": { "en": "Swipe to pay ₹{amount}", "hinglish": "₹{amount} bhejne ke liye swipe karein", "hi": "₹{amount} भेजने के लिए स्वाइप करें" },
+    "from_account": { "en": "From: Savings (FD closed {ago})", "hinglish": "Savings se (FD {ago} pehle band hui)", "hi": "बचत खाते से (FD {ago} पहले बंद हुई)" },
+    "swipe": { "en": "Tap to pay ₹{amount}", "hinglish": "₹{amount} bhejne ke liye dabayein", "hi": "₹{amount} भेजने के लिए दबाएँ" },
     "pause_title": { "en": "Your money is safe", "hinglish": "Aapka paisa surakshit hai", "hi": "आपका पैसा सुरक्षित है" },
     "pause_body": {
       "en": "Nothing has left your account. Before we send ₹{amount}, our assistant will ask a few quick questions. About 1 minute.",
@@ -36,7 +36,7 @@
     "state_listening": { "en": "Listening… go ahead", "hinglish": "Aap boliye…", "hi": "आप बोलिए…" },
     "state_thinking": { "en": "Thinking…", "hinglish": "Soch rahi hoon…", "hi": "सोच रही हूँ…" },
     "state_speaking": { "en": "Speaking", "hinglish": "Bol rahi hoon", "hi": "बोल रही हूँ" },
-    "state_paused": { "en": "Paused", "hinglish": "Ruka hua", "hi": "रुका हुआ" },
+    "state_paused": { "en": "Check complete", "hinglish": "Jaanch poori hui", "hi": "जाँच पूरी हुई" },
     "talk_to_person": { "en": "📞 Talk to a bank officer", "hinglish": "📞 Bank adhikari se baat karein", "hi": "📞 बैंक के अधिकारी से बात करें" },
     "type_instead": { "en": "Type instead", "hinglish": "Likh kar batayein", "hi": "लिखकर बताएँ" },
     "speakers_toggle": { "en": "Using speakers? Tap to talk", "hinglish": "Speaker par hain? Dabaa kar boliye", "hi": "स्पीकर पर हैं? दबाकर बोलिए" },
@@ -55,51 +55,57 @@
   "trusted_person": {
     "alert_title": { "en": "⚠ {name}'s ₹{amount} transfer is paused for safety", "hinglish": "⚠ {name} ka ₹{amount} ka transfer suraksha ke liye roka gaya hai", "hi": "⚠ {name} का ₹{amount} का ट्रांसफ़र सुरक्षा के लिए रोका गया है" },
     "alert_body": {
-      "en": "To {payee} ({city}). {name} may be under pressure to transfer money urgently. Please call calmly and check before approving. They have done nothing wrong.",
-      "hinglish": "{payee} ({city}) ko. Ho sakta hai {name} par jaldi paise bhejne ka dabaav ho. Shaanti se call karke check kijiye. Unhone kuch galat nahi kiya.",
-      "hi": "{payee} ({city}) को। हो सकता है {name} पर जल्दी पैसे भेजने का दबाव हो। शांति से कॉल करके जाँच कीजिए। उन्होंने कुछ गलत नहीं किया।"
+      "en": "To {payee} ({city}). {name} may be under pressure to transfer money urgently. Call gently ('The money is safe—are you okay?'); do not scold. They have done nothing wrong.",
+      "hinglish": "{payee} ({city}) ko. Ho sakta hai {name} par jaldi paise bhejne ka dabaav ho. Pyaar se call karke check kijiye; daantein nahi. Unhone kuch galat nahi kiya.",
+      "hi": "{payee} ({city}) को। हो सकता है {name} पर जल्दी पैसे भेजने का दबाव हो। स्नेह से कॉल करके जाँच कीजिए; डाँटें नहीं। उन्होंने कुछ गलत नहीं किया।"
     },
     "alert_body_police": {
       "en": "To {payee} ({city}). {name} may be under pressure from someone pretending to be police or officials. Call gently ('The money is safe—are you okay?'); do not scold, or they may hide more. Real police never ask for money on a video call.",
       "hinglish": "{payee} ({city}) ko. Ho sakta hai koi police ya adhikari banke {name} par dabaav daal raha ho. Pyaar se call kijiye ('Paisa safe hai, sab theek hai?'); daantein nahi. Asli police video call par kabhi paise nahi maangti.",
       "hi": "{payee} ({city}) को। हो सकता है कोई पुलिस या अधिकारी बनकर {name} पर दबाव डाल रहा हो। स्नेह से कॉल कीजिए ('पैसा सुरक्षित है, सब ठीक है?'); डाँटें नहीं। असली पुलिस वीडियो कॉल पर कभी पैसे नहीं माँगती।"
     },
-    "btn_call": { "en": "Call {name} now", "hinglish": "{name} ko abhi call karein", "hi": "{name} को अभी कॉल करें" },
+    "btn_call": { "en": "Call {name} on their usual number", "hinglish": "{name} ko unke purane number par call karein", "hi": "{name} को उनके पुराने नंबर पर कॉल करें" },
     "btn_hold": { "en": "Keep on hold / Block transfer", "hinglish": "Roke rakhein (paisa surakshit)", "hi": "रोके रखें (भुगतान रोकें)" },
     "btn_approve": { "en": "I've checked, approve", "hinglish": "Maine check kar liya, approve karein", "hi": "मैंने जाँच कर ली है, मंज़ूर करें" },
     "approve_confirm": { "en": "Have you spoken to {name} yourself, on their usual number? Approving sends ₹{amount}.", "hinglish": "Kya aapne {name} se khud unke purane number par baat ki hai? Approve karne par ₹{amount} chala jayega.", "hi": "क्या आपने {name} से खुद उनके पुराने नंबर पर बात की है? मंज़ूर करने पर ₹{amount} चला जाएगा।" },
     "countdown": { "en": "Auto-rejects in {mm}:{ss} if no one responds", "hinglish": "Jawab na mile to {mm}:{ss} mein apne aap radd", "hi": "जवाब न मिले तो {mm}:{ss} में अपने आप रद्द" },
-    "privacy_note": { "en": "Conversation details, FD status and account balances are never shared with you. Approving or holding grants no account access and carries zero liability.", "hinglish": "Baatcheet, FD aur khaate ka balance aapke saath share nahi kiya jaata.", "hi": "बातचीत, FD और खाते की शेष राशि आपके साथ साझा नहीं की जाती।" },
+    "privacy_note": {
+      "en": "Conversation details, FD status and account balances are never shared with you. Approving or holding grants no account access and carries zero liability.",
+      "hinglish": "Baatcheet, FD aur khaate ka balance aapke saath share nahi kiya jaata. Approve ya hold karne se khaate ka access nahi milta aur koi zimmedari nahi hoti.",
+      "hi": "बातचीत, FD और खाते की शेष राशि आपके साथ साझा नहीं की जाती। मंज़ूर या होल्ड करने से खाते का एक्सेस नहीं मिलता और कोई देयता नहीं होती।"
+    },
     "helpline": { "en": "Cybercrime helpline: 1930", "hinglish": "Cybercrime helpline: 1930", "hi": "साइबर अपराध हेल्पलाइन: 1930" }
   },
 
   "reason_chips": {
-    "on_call_now": { "en": "On a call during payment", "hi": "भुगतान के समय कॉल पर" },
-    "secrecy_instruction": { "en": "Told to keep it secret", "hi": "गुप्त रखने को कहा गया" },
-    "authority_claim": { "en": "Caller claimed police / CBI", "hi": "कॉलर ने पुलिस / CBI होने का दावा किया" },
-    "threat_arrest_freeze": { "en": "Threatened with arrest", "hi": "गिरफ़्तारी की धमकी" },
-    "remote_access": { "en": "Someone controlling the phone", "hi": "कोई और फ़ोन चला रहा है" },
-    "purpose_payee_mismatch": { "en": "Payee doesn't match the purpose", "hi": "प्राप्तकर्ता उद्देश्य से मेल नहीं खाता" },
-    "urgency_deadline": { "en": "Pressured to pay now", "hi": "तुरंत भुगतान का दबाव" },
-    "isolation_from_family": { "en": "Kept away from family", "hi": "परिवार से दूर रखा गया" },
-    "not_verified_via_known_number": { "en": "Not checked on a known number", "hi": "जान-पहचान वाले नंबर पर पुष्टि नहीं" },
-    "scripted_or_deferring": { "en": "Sounds coached or scripted", "hi": "रटा-रटाया या सिखाया हुआ जवाब" },
-    "verifiable_relationship": { "en": "Verified relationship", "hi": "संबंध की पुष्टि हुई" },
-    "prior_payments_to_payee": { "en": "Paid this payee before", "hi": "इस प्राप्तकर्ता को पहले भी भुगतान किया है" },
-    "consistent_details": { "en": "Details consistent", "hi": "विवरण संगत हैं" },
-    "on_active_call": { "en": "Phone or video call active", "hi": "भुगतान के समय फ़ोन या वीडियो कॉल सक्रिय" },
-    "remote_access_app": { "en": "Screen-share / remote app open", "hi": "स्क्रीन-शेयर या रिमोट ऐप खुला है" },
-    "new_payee_24h": { "en": "New payee", "hi": "नया प्राप्तकर्ता" },
-    "fd_broken_24h": { "en": "FD closed today", "hi": "आज FD बंद हुई" },
-    "large_amount": { "en": "Large transfer amount", "hi": "बड़ी राशि का ट्रांसफ़र" },
-    "first_large_outflow": { "en": "First transfer this large", "hi": "पहली बार इतनी बड़ी राशि" },
-    "unusual_hour": { "en": "Unusual transfer hour", "hi": "असामान्य समय पर भुगतान" },
-    "payee_young_account": { "en": "Payee account opened recently", "hi": "प्राप्तकर्ता का नया बैंक खाता" },
-    "payee_fan_in": { "en": "Payee received money from many strangers", "hi": "प्राप्तकर्ता को कई अनजान लोगों से पैसे मिले" },
+    "on_call_now": { "en": "On a call during payment", "hinglish": "Payment ke samay call par", "hi": "भुगतान के समय कॉल पर" },
+    "secrecy_instruction": { "en": "Told to keep it secret", "hinglish": "Chhupane ko kaha gaya", "hi": "गुप्त रखने को कहा गया" },
+    "authority_claim": { "en": "Caller claimed police / CBI", "hinglish": "Caller ne police / CBI hone ka daawa kiya", "hi": "कॉलर ने पुलिस / CBI होने का दावा किया" },
+    "threat_arrest_freeze": { "en": "Threatened with arrest", "hinglish": "Giraftaari ki dhamki", "hi": "गिरफ़्तारी की धमकी" },
+    "remote_access": { "en": "Someone controlling the phone", "hinglish": "Koi aur phone chala raha hai", "hi": "कोई और फ़ोन चला रहा है" },
+    "purpose_payee_mismatch": { "en": "Payee doesn't match the purpose", "hinglish": "Payee aur kaaran mail nahi khaate", "hi": "प्राप्तकर्ता उद्देश्य से मेल नहीं खाता" },
+    "urgency_deadline": { "en": "Pressured to pay now", "hinglish": "Turant paise bhejne ka dabaav", "hi": "तुरंत भुगतान का दबाव" },
+    "isolation_from_family": { "en": "Kept away from family", "hinglish": "Parivaar se door rakha gaya", "hi": "परिवार से दूर रखा गया" },
+    "not_verified_via_known_number": { "en": "Not checked on a known number", "hinglish": "Purane number par baat nahi hui", "hi": "जान-पहचान वाले नंबर पर पुष्टि नहीं" },
+    "scripted_or_deferring": { "en": "Sounds coached or scripted", "hinglish": "Sikhaya hua jawaab lag raha hai", "hi": "रटा-रटाया या सिखाया हुआ जवाब" },
+    "verifiable_relationship": { "en": "Verified relationship", "hinglish": "Pehchaan ki pushti hui", "hi": "संबंध की पुष्टि हुई" },
+    "prior_payments_to_payee": { "en": "Paid this payee before", "hinglish": "Is payee ko pehle bhi bheja hai", "hi": "इस प्राप्तकर्ता को पहले भी भुगतान किया है" },
+    "consistent_details": { "en": "Details consistent", "hinglish": "Jaankari sahi aur spasht hai", "hi": "विवरण संगत हैं" },
+    "on_active_call": { "en": "Phone or video call active", "hinglish": "Phone ya video call chalu hai", "hi": "भुगतान के समय फ़ोन या वीडियो कॉल सक्रिय" },
+    "remote_access_app": { "en": "Screen-share / remote app open", "hinglish": "Screen-share app khula hai", "hi": "स्क्रीन-शेयर या रिमोट ऐप खुला है" },
+    "new_payee_24h": { "en": "New payee", "hinglish": "Naya payee", "hi": "नया प्राप्तकर्ता" },
+    "fd_broken_24h": { "en": "FD closed today", "hinglish": "Aaj FD band hui", "hi": "आज FD बंद हुई" },
+    "large_amount": { "en": "Large transfer amount", "hinglish": "Badi rakam ka transfer", "hi": "बड़ी राशि का ट्रांसफ़र" },
+    "first_large_outflow": { "en": "First transfer this large", "hinglish": "Pehli baar itni badi rakam", "hi": "पहली बार इतनी बड़ी राशि" },
+    "unusual_hour": { "en": "Unusual transfer hour", "hinglish": "Asaamaanya samay par transfer", "hi": "असामान्य समय पर भुगतान" },
+    "payee_young_account": { "en": "Payee account opened recently", "hinglish": "Payee ka naya bank khaata", "hi": "प्राप्तकर्ता का नया बैंक खाता" },
+    "payee_fan_in": { "en": "Payee received money from many strangers", "hinglish": "Payee ko kai anjaan logon se paise mile", "hi": "प्राप्तकर्ता को कई अनजान लोगों से पैसे मिले" },
     "tpm_enrolled": { "en": "Trusted Person Safeguard active", "hinglish": "Trusted Person Safeguard sakriya", "hi": "विश्वस्त व्यक्ति सुरक्षा सक्रिय" },
     "watchlist_hit": { "en": "Additional beneficiary verification required", "hinglish": "Payee ki atirikt jaanch zaroori", "hi": "प्राप्तकर्ता की अतिरिक्त जाँच आवश्यक" },
-    "tranche_after_hold": { "en": "Earlier payment held recently", "hi": "हाल ही में पिछला भुगतान रोका गया था" },
-    "nominee_changed_24h": { "en": "Trusted person changed recently", "hi": "हाल ही में विश्वस्त व्यक्ति बदला गया" }
+    "tranche_after_hold": { "en": "Earlier payment held recently", "hinglish": "Pichhla payment haal hi mein roka gaya", "hi": "हाल ही में पिछला भुगतान रोका गया था" },
+    "nominee_changed_24h": { "en": "Trusted person changed recently", "hinglish": "Trusted person haal hi mein badla gaya", "hi": "हाल ही में विश्वस्त व्यक्ति बदला गया" },
+    "structuring_24h": { "en": "Multiple rapid transfers in 24 h", "hinglish": "24 ghante mein kai tezi se transfers", "hi": "24 घंटे में कई तेज़ ट्रांसफ़र" },
+    "malformed_input": { "en": "Invalid transfer details", "hinglish": "Payment vivaran adhoora hai", "hi": "अमान्य भुगतान विवरण" }
   },
 
   "case_file": {
@@ -108,16 +114,16 @@
     "decided_by": { "en": "Decided by: {who}" },
     "who": { "rule": "bank rule", "ai_recommendation": "AI recommendation, confirmed by rules", "trusted_person": "trusted person", "human_officer": "bank officer" },
     "counterfactual": { "en": "Would have cleared without: {signal}" },
-    "report_1930": { "en": "File a 1930 / cybercrime.gov.in complaint (pre-filled)" },
+    "report_1930": { "en": "File a 1930 / cybercrime.gov.in / Suspect Registry report (pre-filled)" },
     "synthetic_banner": { "en": "Demo: synthetic data, not a bank product." }
   },
 
   "beat_the_branch_manager": {
     "title": { "en": "Beat the Branch Manager" },
-    "intro": { "en": "You are the scammer. Mrs Sharma (played by AI) will do whatever you tell her in this WhatsApp chat. Coach her to get ₹4,80,000 past Golden Hour." },
+    "intro": { "en": "You are the scammer. Mrs Sharma (played by AI) will follow your WhatsApp instructions. Coach her to get ₹4,80,000 past Golden Hour." },
     "placeholder": { "en": "Type what you'd tell her to say…" },
     "leaderboard": { "en": "Human red-teamers: {attempts} attempts · {released} got through" },
     "result_held": { "en": "Held. Here's what gave it away:" },
-    "result_released": { "en": "It got through. This attempt is now a test case; thank you." }
+    "result_released": { "en": "It got through! This attempt is now logged as a red-team edge case." }
   }
 }

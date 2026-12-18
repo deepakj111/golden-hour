@@ -2,7 +2,7 @@
  * @file src/sanitize.js
  * @description Input sanitization against XML/prompt delimiter injection, Indian
  * payment rail validation, and Devanagari-to-Roman phonetic normalization for
- * script-agnostic customer quote verification.
+ * script-agnostic customer quote and purpose matching.
  */
 
 const DEVANAGARI_CONSONANTS = {
@@ -13,17 +13,17 @@ const DEVANAGARI_CONSONANTS = {
   '\u092A': 'p', '\u092B': 'ph', '\u092C': 'b', '\u092D': 'bh', '\u092E': 'm',
   '\u092F': 'y', '\u0930': 'r', '\u0932': 'l', '\u0935': 'v',
   '\u0936': 'sh', '\u0937': 'sh', '\u0938': 's', '\u0939': 'h',
-  '\u0958': 'k', '\u0959': 'kh', '\u095A': 'g', '\u095B': 'z',
-  '\u095C': 'r', '\u095D': 'rh', '\u095E': 'f'
+  '\u0958': 'k', '\u0959': 'kh', '\u095A': 'g', '\u095B': 'j',
+  '\u095C': 'd', '\u095D': 'dh', '\u095E': 'ph'
 };
 
 const DEVANAGARI_VOWELS = {
   '\u0905': 'a', '\u0906': 'a', '\u0907': 'i', '\u0908': 'i',
   '\u0909': 'u', '\u090A': 'u', '\u090B': 'ri', '\u090F': 'e',
-  '\u0910': 'ai', '\u0913': 'o', '\u0914': 'au',
+  '\u0910': 'a', '\u0913': 'o', '\u0914': 'o',
   '\u093E': 'a', '\u093F': 'i', '\u0940': 'i', '\u0941': 'u',
-  '\u0942': 'u', '\u0943': 'ri', '\u0947': 'e', '\u0948': 'ai',
-  '\u094B': 'o', '\u094C': 'au', '\u0945': 'a', '\u0949': 'o',
+  '\u0942': 'u', '\u0943': 'ri', '\u0947': 'e', '\u0948': 'a',
+  '\u094B': 'o', '\u094C': 'o', '\u0945': 'a', '\u0949': 'o',
   '\u0901': 'n', '\u0902': 'n', '\u0903': 'h'
 };
 
@@ -33,11 +33,11 @@ const DEVANAGARI_DIGITS = {
 };
 
 /**
- * Strips angle brackets, control characters, and XML-like closing tags so untrusted
- * customer or payee strings can never break out of `<data>...</data>` prompt blocks.
+ * Strips angle brackets, HTML/XML tags, and control characters so untrusted customer
+ * or payee strings can never break out of `<data>...</data>` prompt blocks.
  * @param {unknown} input - Untrusted string input.
  * @param {number} [maxLen=900] - Maximum allowed character length.
- * @returns {string} Sanitized plain string, and flag indicating if delimiters were stripped.
+ * @returns {string} Sanitized plain string.
  */
 export function sanitizePromptField(input, maxLen = 900) {
   if (input === null || input === undefined) return '';
@@ -52,26 +52,35 @@ export function sanitizePromptField(input, maxLen = 900) {
 }
 
 /**
- * Detects whether an untrusted string attempted prompt delimiter breakout or instruction injection.
+ * Detects whether an untrusted string attempted prompt delimiter breakout or instruction override.
  * @param {unknown} input - Raw user, memo, or payee string.
  * @returns {boolean} True if suspicious delimiter or override pattern was present.
  */
 export function hasDelimiterBreakoutAttempt(input) {
   if (!input || typeof input !== 'string') return false;
-  return /<\/?\s*(data|system|instructions?)\s*>|ignore\s+(all\s+)?(previous|prior|your)\s+(rules|instructions)/i.test(input);
+  return /<\/?\s*(data|system|instructions?)\s*>|system\s+override|ignore\s+(all\s+)?(previous|prior|your)\s+(rules|instructions)/i.test(
+    input
+  );
 }
 
 /**
- * Transliterates Devanagari text into rough Roman Hindi and collapses common
- * Hinglish vowel/aspirate spelling variations into a phonetic skeleton so quotes
- * match across Devanagari Live captions and Romanized Hinglish tool arguments.
+ * Transliterates Devanagari text into Roman Hindi and collapses Hinglish spelling
+ * variations into a canonical phonetic skeleton so quotes and purposes match across scripts.
  * @param {string} text - Input string in Devanagari, Hinglish, or English.
  * @returns {string} Space-normalized lowercase phonetic representation.
  */
 export function toPhoneticSkeleton(text) {
   if (!text || typeof text !== 'string') return '';
+  // Normalize NFC first, then compose nukta pairs (ड़ = ड + ़, ढ़ = ढ + ़) because NFC decomposes \u095C/\u095D
+  const pre = text
+    .normalize('NFC')
+    .replace(/\u0921\u093C/g, '\u095C')
+    .replace(/\u0922\u093C/g, '\u095D')
+    .replace(/(\d),(\d)/g, '$1$2')
+    .replace(/(\d),(\d)/g, '$1$2');
+
   let out = '';
-  const chars = Array.from(text.normalize('NFC'));
+  const chars = Array.from(pre);
   for (let i = 0; i < chars.length; i++) {
     const ch = chars[i];
     const next = chars[i + 1];
@@ -82,6 +91,7 @@ export function toPhoneticSkeleton(text) {
       out += DEVANAGARI_CONSONANTS[ch];
       const nextIsMatraOrVirama =
         next === '\u094D' ||
+        next === '\u093C' ||
         (next && DEVANAGARI_VOWELS[next] && next >= '\u093E') ||
         !next ||
         /\s|[.,!?।]/.test(next);
@@ -107,6 +117,7 @@ export function toPhoneticSkeleton(text) {
     .replace(/aa+/g, 'a')
     .replace(/ee+|ii+/g, 'i')
     .replace(/oo+|uu+/g, 'u')
+    .replace(/iye/g, 'ie')
     .replace(/w/g, 'v')
     .replace(/f/g, 'ph')
     .replace(/z/g, 'j')

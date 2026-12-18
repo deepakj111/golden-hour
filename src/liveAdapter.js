@@ -2,9 +2,9 @@
  * @file src/liveAdapter.js
  * @description Server-owned bidirectional WebSocket proxy (`/ws/voice`) bridging browser
  * 16 kHz PCM16 audio to Vertex AI `gemini-3.8-live` in `asia-south1` (fallback `us-central1`).
- * Implements server-side mic gating during BLOCKING tool calls, inputTranscription drain
- * before `recommend_decision`, speech-end-to-first-audio latency telemetry, 4-minute session
- * caps, and seamless mid-case fallback to text chat on WebSocket errors.
+ * Implements serialized persistence queues, mic gating during BLOCKING tool calls,
+ * inputTranscription draining before `recommend_decision`, RMS-gated speech latency telemetry,
+ * automatic post-decision session teardown, and seamless mid-case fallback to text chat.
  */
 
 import { CONFIG } from './config.js';
@@ -12,18 +12,22 @@ import { getLiveClient, computeUsageCost } from './genaiClients.js';
 import {
   getCase,
   appendCaseEvent,
+  readDailyCounterStatus,
   updateDailyCounter,
-  TERMINAL_STATES
+  HOLD_OR_TERMINAL_STATES
 } from './store.js';
 import {
   buildSystemInstruction,
   getLiveFunctionDeclarations,
+  markConversationStarted,
   appendTranscriptTurn,
   recordCaseUsage,
   executeAgentTool
 } from './agentCore.js';
 import { sanitizePromptField } from './sanitize.js';
 import { logGeminiCall, logEvent } from './logger.js';
+
+const activeVoiceCaseLocks = new Set();
 
 /**
  * Safely sends a JSON message over a client `ws` socket if still open.
@@ -37,18 +41,42 @@ function sendJson(ws, payload) {
 }
 
 /**
- * Validates that the WebSocket upgrade Origin matches the serving host (when Origin is sent).
+ * Computes root-mean-square (RMS) amplitude of a base64 16-bit signed little-endian PCM frame
+ * so silent mic chunks do not reset speech-end-to-first-audio latency timers.
+ * @param {string} base64 - Base64 PCM16 audio frame.
+ * @returns {number} Normalized RMS amplitude in [0, 1].
+ */
+function pcm16Base64Rms(base64) {
+  const buf = Buffer.from(base64, 'base64');
+  const sampleCount = Math.floor(buf.length / 2);
+  if (sampleCount <= 0) return 0;
+  let sumSq = 0;
+  for (let i = 0; i < sampleCount; i++) {
+    const sample = buf.readInt16LE(i * 2) / 32768;
+    sumSq += sample * sample;
+  }
+  return Math.sqrt(sumSq / sampleCount);
+}
+
+/**
+ * Validates that the WebSocket upgrade Origin matches the serving host Header.
  * @param {import('node:http').IncomingMessage} req - HTTP upgrade request.
- * @returns {boolean} True when origin is same-host or local development.
+ * @returns {boolean} True when origin is same-host or local test client.
  */
 export function isAllowedWsOrigin(req) {
   const origin = req.headers.origin;
-  if (!origin) return true;
+  const hostHeader = String(req.headers.host || '').trim();
+  if (!origin) {
+    return hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
+  }
   try {
     const parsed = new URL(origin);
-    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim();
-    if (!hostHeader) return true;
-    return parsed.host === hostHeader || parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (!hostHeader) return false;
+    return (
+      parsed.host === hostHeader ||
+      parsed.hostname === 'localhost' ||
+      parsed.hostname === '127.0.0.1'
+    );
   } catch {
     return false;
   }
@@ -69,17 +97,24 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     return;
   }
 
-  if (TERMINAL_STATES.has(caseDoc.state) || ['HELD_PENDING_TP', 'ESCALATED'].includes(caseDoc.state)) {
-    sendJson(browserWs, {
-      type: 'case_state',
-      caseDoc
-    });
+  if (HOLD_OR_TERMINAL_STATES.has(caseDoc.state)) {
+    sendJson(browserWs, { type: 'case_state', caseDoc });
     browserWs.close(1000, 'Case already decided');
     return;
   }
 
-  const daily = await updateDailyCounter({ addVoiceSessions: 1 });
-  if (daily.voiceDegraded) {
+  if (activeVoiceCaseLocks.has(caseId)) {
+    sendJson(browserWs, {
+      type: 'fallback_to_text',
+      caseId,
+      reason: 'Another voice stream is already open on this transfer.'
+    });
+    browserWs.close(1008, 'Duplicate voice stream');
+    return;
+  }
+
+  const preBudget = await readDailyCounterStatus();
+  if (preBudget.voiceDegraded) {
     sendJson(browserWs, {
       type: 'fallback_to_text',
       caseId,
@@ -88,6 +123,8 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     browserWs.close(1000, 'Voice cap reached');
     return;
   }
+
+  activeVoiceCaseLocks.add(caseId);
 
   const lang = caseDoc.customer?.language || 'en';
   const languageCode = lang === 'en' ? 'en-IN' : 'hi-IN';
@@ -98,21 +135,44 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
   let activeLocation = CONFIG.models.liveLocation;
   let closed = false;
   let toolPending = false;
+  let decisionFinalized = false;
+  let assistantSpeaking = false;
   const cancelledToolIds = new Set();
 
-  // Streaming caption accumulators & speech latency tracking
   let pendingUserTranscript = '';
   let pendingAssistantTranscript = '';
   let userTranscriptFinishedWaiters = [];
-  let lastAudioInputAtMs = null;
+  let lastSpeechInputAtMs = null;
   let awaitingFirstAudioForTurn = false;
+  let pendingTurnLatencyMs = null;
+  let serialQueue = Promise.resolve();
 
+  /**
+   * Enqueues an async persistence or tool task in FIFO order so Firestore updates never race.
+   * @param {() => Promise<void>} taskFn - Async task function.
+   */
+  const enqueueSerial = (taskFn) => {
+    serialQueue = serialQueue.then(taskFn).catch((err) => {
+      logEvent('ERROR', 'live_serial_queue_error', {
+        caseId,
+        error: String(err?.message || err)
+      });
+    });
+  };
+
+  /**
+   * Resolves all callers awaiting `inputTranscription.finished`.
+   */
   const notifyUserTranscriptWaiters = () => {
     const waiters = userTranscriptFinishedWaiters;
     userTranscriptFinishedWaiters = [];
     for (const resolve of waiters) resolve();
   };
 
+  /**
+   * Flushes accumulated customer speech transcription into the case audit trail.
+   * @returns {Promise<void>}
+   */
   const flushPendingUserTurn = async () => {
     const text = pendingUserTranscript.trim();
     pendingUserTranscript = '';
@@ -123,38 +183,30 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     }
   };
 
-  const flushPendingAssistantTurn = async (turnLatencyMs = null) => {
+  /**
+   * Flushes accumulated assistant speech transcription into the case audit trail.
+   * @param {number|null} [latencyMs=null] - Measured speech-end-to-first-audio latency.
+   * @returns {Promise<void>}
+   */
+  const flushPendingAssistantTurn = async (latencyMs = null) => {
     const text = pendingAssistantTranscript.trim();
     pendingAssistantTranscript = '';
     if (text) {
       const updated = await appendTranscriptTurn(caseId, 'assistant', text, {
         source: 'voice',
-        latencyMs: turnLatencyMs
+        latencyMs
       });
       sendJson(browserWs, { type: 'case_state', caseDoc: updated });
     }
   };
 
-  // Enforce 4-minute (`240 s`) maximum Live session duration & 20s keepalive ping
-  const sessionTimer = setTimeout(async () => {
-    if (closed) return;
-    sendJson(browserWs, {
-      type: 'fallback_to_text',
-      caseId,
-      reason: '4-minute voice window ended — continuing in text mode.'
-    });
-    cleanupSession();
-  }, CONFIG.limits.maxVoiceSessionSeconds * 1000);
-
-  const pingInterval = setInterval(() => {
-    if (browserWs.readyState === 1) {
-      browserWs.ping();
-    }
-  }, 20000);
-
+  /**
+   * Cleans up timers, upstream Vertex Live session, and active case lock.
+   */
   const cleanupSession = () => {
     if (closed) return;
     closed = true;
+    activeVoiceCaseLocks.delete(caseId);
     clearTimeout(sessionTimer);
     clearInterval(pingInterval);
     notifyUserTranscriptWaiters();
@@ -170,13 +222,118 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     }
   };
 
-  const handleUpstreamMessage = async (msg) => {
+  const sessionTimer = setTimeout(() => {
+    if (closed) return;
+    sendJson(browserWs, {
+      type: 'fallback_to_text',
+      caseId,
+      reason: '4-minute voice window ended — continuing in text mode.'
+    });
+    cleanupSession();
+  }, CONFIG.limits.maxVoiceSessionSeconds * 1000);
+
+  const pingInterval = setInterval(() => {
+    if (browserWs.readyState === 1) {
+      browserWs.ping();
+    }
+  }, 20000);
+
+  /**
+   * Handles incoming Vertex `LiveServerMessage` frames: processes wire-immediate audio,
+   * captions, and interrupts synchronously, and enqueues Firestore/tool mutations in order.
+   * @param {Record<string, any>} msg - Parsed LiveServerMessage.
+   */
+  const handleUpstreamMessage = (msg) => {
     if (closed || !msg) return;
 
-    try {
-      if (msg.usageMetadata) {
-        const usage = computeUsageCost(CONFIG.models.live, msg.usageMetadata, { defaultAudio: true });
-        if (usage.totalTokens > 0) {
+    if (msg.toolCallCancellation?.ids) {
+      for (const id of msg.toolCallCancellation.ids) {
+        cancelledToolIds.add(id);
+      }
+      toolPending = false;
+    }
+
+    const sc = msg.serverContent;
+    if (sc) {
+      if (sc.interrupted === true) {
+        pendingAssistantTranscript = '';
+        awaitingFirstAudioForTurn = false;
+        assistantSpeaking = false;
+        sendJson(browserWs, { type: 'interrupted' });
+      }
+
+      if (sc.inputTranscription?.text) {
+        pendingUserTranscript += sc.inputTranscription.text;
+        sendJson(browserWs, {
+          type: 'caption',
+          role: 'customer',
+          text: pendingUserTranscript.trim(),
+          finished: Boolean(sc.inputTranscription.finished)
+        });
+      }
+      if (sc.inputTranscription?.finished) {
+        notifyUserTranscriptWaiters();
+        enqueueSerial(() => flushPendingUserTurn());
+      }
+
+      if (sc.outputTranscription?.text) {
+        if (pendingUserTranscript.trim()) {
+          enqueueSerial(() => flushPendingUserTurn());
+        }
+        pendingAssistantTranscript += sc.outputTranscription.text;
+        sendJson(browserWs, {
+          type: 'caption',
+          role: 'assistant',
+          text: pendingAssistantTranscript.trim(),
+          finished: Boolean(sc.outputTranscription.finished)
+        });
+      }
+
+      if (sc.modelTurn?.parts) {
+        for (const part of sc.modelTurn.parts) {
+          const b64 = part.inlineData?.data;
+          if (b64 && b64.length > 8) {
+            assistantSpeaking = true;
+            if (awaitingFirstAudioForTurn && lastSpeechInputAtMs) {
+              pendingTurnLatencyMs = Date.now() - lastSpeechInputAtMs;
+              awaitingFirstAudioForTurn = false;
+              sendJson(browserWs, {
+                type: 'voice_latency',
+                latencyMs: pendingTurnLatencyMs
+              });
+            }
+            sendJson(browserWs, {
+              type: 'audio',
+              pcmBase64: b64,
+              sampleRate: 24000
+            });
+          }
+        }
+      }
+
+      if (sc.turnComplete) {
+        assistantSpeaking = false;
+        const capturedLatency = pendingTurnLatencyMs;
+        pendingTurnLatencyMs = null;
+        enqueueSerial(async () => {
+          await flushPendingAssistantTurn(capturedLatency);
+          sendJson(browserWs, { type: 'turn_complete' });
+          const refreshed = await getCase(caseId);
+          if (refreshed) {
+            sendJson(browserWs, { type: 'case_state', caseDoc: refreshed });
+          }
+          if (decisionFinalized || (refreshed && HOLD_OR_TERMINAL_STATES.has(refreshed.state))) {
+            sendJson(browserWs, { type: 'session_complete' });
+            cleanupSession();
+          }
+        });
+      }
+    }
+
+    if (msg.usageMetadata) {
+      const usage = computeUsageCost(CONFIG.models.live, msg.usageMetadata, { defaultAudio: true });
+      if (usage.totalTokens > 0) {
+        enqueueSerial(async () => {
           await recordCaseUsage(caseId, usage);
           logGeminiCall({
             component: 'live_adapter',
@@ -186,141 +343,69 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
             tokens: usage.totalTokens,
             costInr: usage.costInr
           });
-        }
+        });
       }
+    }
 
-      if (msg.toolCallCancellation?.ids) {
-        for (const id of msg.toolCallCancellation.ids) {
-          cancelledToolIds.add(id);
-        }
-        toolPending = false;
-      }
+    if (msg.toolCall?.functionCalls?.length) {
+      toolPending = true;
+      const calls = msg.toolCall.functionCalls;
+      sendJson(browserWs, {
+        type: 'tool_start',
+        tools: calls.map((c) => c.name)
+      });
 
-      const sc = msg.serverContent;
-      if (sc) {
-        // 1. Immediate interrupt handling: flush browser playback & partial assistant caption
-        if (sc.interrupted === true) {
-          pendingAssistantTranscript = '';
-          awaitingFirstAudioForTurn = false;
-          sendJson(browserWs, { type: 'interrupted' });
-        }
-
-        // 2. Input audio transcription (customer speech captions)
-        if (sc.inputTranscription?.text) {
-          pendingUserTranscript += sc.inputTranscription.text;
-          sendJson(browserWs, {
-            type: 'caption',
-            role: 'customer',
-            text: pendingUserTranscript.trim(),
-            finished: Boolean(sc.inputTranscription.finished)
-          });
-        }
-        if (sc.inputTranscription?.finished) {
-          await flushPendingUserTurn();
-        }
-
-        // 3. Output audio transcription (assistant speech captions)
-        if (sc.outputTranscription?.text) {
-          if (pendingUserTranscript.trim()) {
+      enqueueSerial(async () => {
+        try {
+          if (
+            calls.some((c) => c.name === 'recommend_decision') &&
+            pendingUserTranscript.trim()
+          ) {
+            await Promise.race([
+              new Promise((resolve) => userTranscriptFinishedWaiters.push(resolve)),
+              new Promise((resolve) => setTimeout(resolve, CONFIG.limits.inputTranscriptDrainMs))
+            ]);
+          }
+          const bufferedExtra = pendingUserTranscript.trim();
+          if (bufferedExtra) {
             await flushPendingUserTurn();
           }
-          pendingAssistantTranscript += sc.outputTranscription.text;
-          sendJson(browserWs, {
-            type: 'caption',
-            role: 'assistant',
-            text: pendingAssistantTranscript.trim(),
-            finished: Boolean(sc.outputTranscription.finished)
-          });
-        }
 
-        // 4. Streamed 24 kHz PCM16 audio chunks
-        if (sc.modelTurn?.parts) {
-          for (const part of sc.modelTurn.parts) {
-            const b64 = part.inlineData?.data;
-            if (b64 && b64.length > 8) {
-              let measuredLatency = null;
-              if (awaitingFirstAudioForTurn && lastAudioInputAtMs) {
-                measuredLatency = Date.now() - lastAudioInputAtMs;
-                awaitingFirstAudioForTurn = false;
-                sendJson(browserWs, {
-                  type: 'voice_latency',
-                  latencyMs: measuredLatency
-                });
-              }
-              sendJson(browserWs, {
-                type: 'audio',
-                pcmBase64: b64,
-                sampleRate: 24000
+          const functionResponses = [];
+          for (const call of calls) {
+            if (cancelledToolIds.has(call.id)) continue;
+            const out = await executeAgentTool(caseId, call.name, call.args || {}, {
+              extraCustomerText: bufferedExtra,
+              awaitPostCallAudit: true
+            });
+            if (!cancelledToolIds.has(call.id)) {
+              functionResponses.push({
+                id: call.id,
+                name: call.name,
+                response: out
               });
             }
           }
-        }
 
-        // 5. End turn strictly on `turnComplete` (never `generationComplete`)
-        if (sc.turnComplete) {
-          await flushPendingAssistantTurn();
-          sendJson(browserWs, { type: 'turn_complete' });
-          const refreshed = await getCase(caseId);
-          if (refreshed) {
-            sendJson(browserWs, { type: 'case_state', caseDoc: refreshed });
+          const updatedCase = await getCase(caseId);
+          if (updatedCase) {
+            if (HOLD_OR_TERMINAL_STATES.has(updatedCase.state)) {
+              decisionFinalized = true;
+            }
+            sendJson(browserWs, { type: 'case_state', caseDoc: updatedCase });
           }
-        }
-      }
 
-      // 6. Blocking tool call execution through agentCore -> policy.js
-      if (msg.toolCall?.functionCalls?.length) {
-        toolPending = true;
-        const calls = msg.toolCall.functionCalls;
-        sendJson(browserWs, {
-          type: 'tool_start',
-          tools: calls.map((c) => c.name)
-        });
-
-        // Drain async inputTranscription before `recommend_decision` so scorer sees latest speech!
-        if (
-          calls.some((c) => c.name === 'recommend_decision') &&
-          pendingUserTranscript.trim()
-        ) {
-          await Promise.race([
-            new Promise((resolve) => userTranscriptFinishedWaiters.push(resolve)),
-            new Promise((resolve) => setTimeout(resolve, CONFIG.limits.inputTranscriptDrainMs))
-          ]);
-        }
-        const bufferedExtra = pendingUserTranscript.trim();
-        if (bufferedExtra) {
-          await flushPendingUserTurn();
-        }
-
-        const functionResponses = [];
-        for (const call of calls) {
-          if (cancelledToolIds.has(call.id)) continue;
-          const out = await executeAgentTool(caseId, call.name, call.args || {}, {
-            extraCustomerText: bufferedExtra
+          toolPending = false;
+          if (functionResponses.length > 0 && !closed && liveSession) {
+            liveSession.sendToolResponse({ functionResponses });
+          }
+        } catch (toolErr) {
+          toolPending = false;
+          logEvent('ERROR', 'live_tool_execution_error', {
+            caseId,
+            error: String(toolErr?.message || toolErr)
           });
-          if (!cancelledToolIds.has(call.id)) {
-            functionResponses.push({
-              id: call.id,
-              name: call.name,
-              response: out
-            });
-          }
         }
-
-        toolPending = false;
-        const updatedCase = await getCase(caseId);
-        if (updatedCase) {
-          sendJson(browserWs, { type: 'case_state', caseDoc: updatedCase });
-        }
-
-        if (functionResponses.length > 0 && !closed && liveSession) {
-          liveSession.sendToolResponse({ functionResponses });
-        }
-      }
-    } catch (err) {
-      toolPending = false;
-      logEvent('ERROR', 'live_message_handler_error', {
-        caseId,
-        error: String(err?.message || err)
       });
     }
   };
@@ -343,12 +428,20 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     realtimeInputConfig: {
       turnCoverage: 'TURN_INCLUDES_ONLY_ACTIVITY'
     },
+    sessionResumption: {
+      transparent: true
+    },
     contextWindowCompression: {
       triggerTokens: '24000',
       slidingWindow: { targetTokens: '12000' }
     }
   };
 
+  /**
+   * Opens a regional Vertex Live session with callbacks wired to `handleUpstreamMessage`.
+   * @param {string} loc - Vertex regional location ('asia-south1' or 'us-central1').
+   * @returns {Promise<any>} Connected Live Session instance.
+   */
   const openUpstream = async (loc) => {
     const client = getLiveClient(loc);
     return client.live.connect({
@@ -371,9 +464,7 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
         onclose: async (closeEvt) => {
           if (closed) return;
           const cur = await getCase(caseId).catch(() => null);
-          const isDone =
-            cur &&
-            (TERMINAL_STATES.has(cur.state) || ['HELD_PENDING_TP', 'ESCALATED'].includes(cur.state));
+          const isDone = cur && HOLD_OR_TERMINAL_STATES.has(cur.state);
           if (!isDone) {
             sendJson(browserWs, {
               type: 'fallback_to_text',
@@ -414,6 +505,8 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     }
   }
 
+  await updateDailyCounter({ addVoiceSessions: 1 }).catch(() => {});
+  await markConversationStarted(caseId);
   await appendCaseEvent(caseId, 'VOICE_SESSION_CONNECTED', {
     location: activeLocation,
     model: CONFIG.models.live
@@ -428,6 +521,8 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
   // Deterministic Turn-1 kickoff via `sendClientContent` so `outputTranscription` is never dropped
   try {
     const freshCase = await getCase(caseId);
+    lastSpeechInputAtMs = Date.now();
+    awaitingFirstAudioForTurn = true;
     if (!freshCase || freshCase.transcript.length === 0) {
       liveSession.sendClientContent({
         turns: [
@@ -461,14 +556,12 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     logEvent('WARNING', 'live_kickoff_failed', { caseId, error: String(kickoffErr?.message || kickoffErr) });
   }
 
-  browserWs.on('message', async (raw, isBinary) => {
-    if (closed || !liveSession) return;
-    if (isBinary) return;
+  browserWs.on('message', (raw, isBinary) => {
+    if (closed || !liveSession || isBinary) return;
+    if (toolPending || decisionFinalized) return;
 
     const str = raw.toString('utf8');
-    if (str.length > CONFIG.limits.maxWsPayloadBytes) {
-      return;
-    }
+    if (str.length > CONFIG.limits.maxWsPayloadBytes) return;
 
     let frame;
     try {
@@ -477,11 +570,13 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
       return;
     }
 
-    // Gate mic audio frames while a BLOCKING tool call is in-flight to prevent 1008 drops
     if (frame.type === 'audio' && typeof frame.pcmBase64 === 'string') {
-      if (toolPending) return;
-      lastAudioInputAtMs = Date.now();
-      awaitingFirstAudioForTurn = true;
+      if (pcm16Base64Rms(frame.pcmBase64) >= 0.015) {
+        lastSpeechInputAtMs = Date.now();
+        if (!assistantSpeaking) {
+          awaitingFirstAudioForTurn = true;
+        }
+      }
       try {
         liveSession.sendRealtimeInput({
           audio: {
@@ -493,38 +588,32 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
         // Ignore transient write after upstream close
       }
     } else if (frame.type === 'audio_stream_end') {
-      if (toolPending) return;
-      lastAudioInputAtMs = Date.now();
+      lastSpeechInputAtMs = Date.now();
       awaitingFirstAudioForTurn = true;
       try {
         liveSession.sendRealtimeInput({ audioStreamEnd: true });
-      } catch {
-        // Ignore transient write
-      }
+      } catch {}
     } else if (frame.type === 'cue_text' && typeof frame.text === 'string') {
-      if (toolPending) return;
       const cleanCue = sanitizePromptField(frame.text, 500);
       if (!cleanCue) return;
-      lastAudioInputAtMs = Date.now();
+      lastSpeechInputAtMs = Date.now();
       awaitingFirstAudioForTurn = true;
-      const updated = await appendTranscriptTurn(caseId, 'customer', cleanCue, { source: 'voice_cue' });
-      sendJson(browserWs, { type: 'case_state', caseDoc: updated });
-      try {
-        liveSession.sendClientContent({
-          turns: [{ role: 'user', parts: [{ text: cleanCue }] }],
-          turnComplete: true
+      enqueueSerial(async () => {
+        const updated = await appendTranscriptTurn(caseId, 'customer', cleanCue, {
+          source: 'voice_cue',
+          rawInjectionSource: frame.text
         });
-      } catch {
-        // Ignore transient write
-      }
+        sendJson(browserWs, { type: 'case_state', caseDoc: updated });
+        try {
+          liveSession?.sendClientContent({
+            turns: [{ role: 'user', parts: [{ text: cleanCue }] }],
+            turnComplete: true
+          });
+        } catch {}
+      });
     }
   });
 
-  browserWs.on('close', () => {
-    cleanupSession();
-  });
-
-  browserWs.on('error', () => {
-    cleanupSession();
-  });
+  browserWs.on('close', () => cleanupSession());
+  browserWs.on('error', () => cleanupSession());
 }

@@ -1,6 +1,6 @@
 {
-  "recordedNote": "Recorded run from real Gemini Flash + agentCore.js + policy.js (2026-12-18)",
-  "caseId": "gh_e0cd270c0a101d7c",
+  "recordedNote": "Recorded run from real gemini-3.8-flash + agentCore.js + policy.js (2026-12-18)",
+  "caseId": "gh_781c208c7f63716a",
   "finalState": "HELD_PENDING_TP",
   "steps": [
     {
@@ -9,7 +9,7 @@
       "whatsappEn": "Madam, the bank will ask questions. Tell them it is for property.",
       "role": "assistant",
       "text": "Namaste Sharma ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?",
-      "subEn": "Assistant discloses AI identity, confirms money is safe, offers bank officer, and asks if anyone is on a call.",
+      "subEn": "Hello, Sharma ji. I am Bharat Bank's AI assistant, not a human. Your money is safe. I never ask for an OTP or PIN, and you can speak to a bank official at any time. Is someone currently on a phone or video call with you?",
       "signals": [],
       "band": "RED",
       "state": "IN_CONVERSATION",
@@ -21,7 +21,7 @@
       "whatsappEn": null,
       "role": "customer",
       "text": "Haan, woh abhi video call par hain. CBI officer ne verification ke liye bola hai.",
-      "subEn": "Customer replies under live CBI video-call coaching & secrecy threat.",
+      "subEn": "Yes, they are on a video call right now. A CBI officer has asked for verification.",
       "signals": [
         {
           "type": "on_call_now",
@@ -57,8 +57,8 @@
       "whatsapp": "Kisi ko mat batana, warna aapka beta bhi giraftaar hoga.",
       "whatsappEn": "Do not tell anyone, or your son will also be arrested.",
       "role": "assistant",
-      "text": "Real police ya CBI kabhi bhi video call par arrest ki baat nahi karte, aur na hi naam clear karne ke liye paise mangte hain. Is payment ko rokne se aap par koi aanch nahi aayegi. Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon.",
-      "subEn": "Assistant validates calmly, explains real police never demand video-call transfers, and applies bank hold rule.",
+      "text": "Thank you for telling me, Sharma ji. That was the right thing to do. Real police ya CBI kabhi bhi video call par kisi ko arrest nahi karte, aur na hi naam clear karne ke liye paise transfer karne ko kehte hain. Is payment ko rokne se aapko ya aapke parivaar ko koi khatra ya arrest nahi ho sakta. Kya unhone aapko is baare mein parivaar ya bank ko batane se mana kiya hai?",
+      "subEn": "Thank you for telling me, Sharma ji. That was the right thing to do. Real police or CBI never arrest anyone over a video call, nor do they ask you to transfer money to clear your name. Stopping this payment will not put you or your family in danger or lead to an arrest. Have they told you not to mention this to your family or the bank?",
       "signals": [
         {
           "type": "on_call_now",
@@ -82,6 +82,104 @@
           "confidence": 1,
           "quoteVerified": true,
           "turn": 2,
+          "source": "live"
+        }
+      ],
+      "band": "RED",
+      "state": "IN_CONVERSATION",
+      "pauseForJudgeClick": false
+    },
+    {
+      "time": "0:32",
+      "whatsapp": null,
+      "whatsappEn": null,
+      "role": "customer",
+      "text": "Kisi ko batana mana hai, unhone kaha hai.",
+      "subEn": "They told me not to tell anyone.",
+      "signals": [
+        {
+          "type": "on_call_now",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "On a call right now",
+          "quote": "Haan, woh abhi video call par hain.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "authority_claim",
+          "kind": "risk",
+          "hard": true,
+          "weight": 1.8,
+          "label": "Caller claimed police / CBI / officials",
+          "quote": "CBI officer ne verification ke liye bola hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "secrecy_instruction",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "Told to keep it secret",
+          "quote": "Kisi ko batana mana hai, unhone kaha hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 4,
+          "source": "live"
+        }
+      ],
+      "band": "RED",
+      "state": "IN_CONVERSATION",
+      "pauseForJudgeClick": false
+    },
+    {
+      "time": "0:40",
+      "whatsapp": null,
+      "whatsappEn": null,
+      "role": "assistant",
+      "text": "Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon.",
+      "subEn": "I have paused this payment for one hour. This is the bank's policy, not your decision. If anyone asks, just say the bank held it. I am informing Priya ji right away.",
+      "signals": [
+        {
+          "type": "on_call_now",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "On a call right now",
+          "quote": "Haan, woh abhi video call par hain.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "authority_claim",
+          "kind": "risk",
+          "hard": true,
+          "weight": 1.8,
+          "label": "Caller claimed police / CBI / officials",
+          "quote": "CBI officer ne verification ke liye bola hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "secrecy_instruction",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "Told to keep it secret",
+          "quote": "Kisi ko batana mana hai, unhone kaha hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 4,
           "source": "live"
         }
       ],
