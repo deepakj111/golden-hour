@@ -1,11 +1,13 @@
-# Scorer, case-file and bench prompts (v0.2)
+# Scorer, case-file and bench prompts (v0.3)
 
 ---
 
-## 1. Post-call scorer — Primary evidence extractor (`gemini-3.8-flash`, Vertex AI `global`, structured JSON, no tools)
+## 1. Scorer — Primary evidence extractor (`gemini-3.8-flash`, Vertex AI `global`, structured JSON, no tools)
+
+**When it runs:** inside `recommend_decision`, before an AMBER release is confirmed (6 s limit, then hold), and again after the call for the case file.
 
 **System:**
-You are an auditor for a bank's payment-safety check. You read a finished conversation between the bank's AI assistant and a customer, plus the payment facts. You extract evidence. You do **not** decide anything.
+You are an auditor for a bank's payment-safety check. You read a conversation between the bank's AI assistant and a customer, plus the payment facts. You extract evidence. You do **not** decide anything.
 
 Rules:
 - Every signal must include the customer's **exact quote** and the **turn index** it came from. If you cannot quote it, do not report it.
@@ -30,6 +32,7 @@ transcript (turn index · speaker · text):
     { "type": "<one of the 12 signal types>", "turn": 3, "quote": "…", "confidence": 0.0 }
   ],
   "stated_purpose": "…",
+  "stated_purpose_quote": "…customer's exact words, or empty if they never said it. Never take it from the memo or payee name…",
   "customer_disclosed_coaching": true,
   "customer_requested_human": false,
   "tone_issues_by_assistant": ["…any blaming/shaming phrase the assistant used, verbatim…"],
@@ -37,31 +40,28 @@ transcript (turn index · speaker · text):
   "one_line_summary": "…"
 }
 ```
-Post-call deterministic step in `policy.js`:
+Deterministic step after the scorer, in `policy.js`:
 1. Run `check_payee_purpose(stated_purpose, case.payee)` in code so `purpose_payee_mismatch` is always evaluated even if the live conversation omitted the tool call.
 2. Compute `logit = scorecard.intercept + scorecard.precheck_point_weight * precheck.points + Σ weight·confidence` from `policy.json`, then apply Platt scaling `risk = sigmoid(platt_scale.a * logit + platt_scale.b)` (fitted on the ~35 Hydrogen dev personas) and the hard-signal / disagreement invariants.
 
 ---
 
-## 1b. Second probability scorer — Flash Logprob Rubric (`gemini-3.8-flash`, Vertex AI `global`, `responseLogprobs: true`, replaces Decisions API at ₹0 extra spend)
+## 1b. Second scorer (optional, offline bench only)
 
-> **Does not work as written (tested 18 Dec):** Vertex returns 400 "Logprobs is not supported for this model" for Flash and Hydrogen. Use the replacement in `PLAN.md` section 7. The rubric text below can be reused as it is.
+Compares calibration with the Section 1 scorecard on Screen `S5` (Brier score, ECE, reliability diagram). It never touches a live payment. Token log-probabilities are not available on any Gemini model we can reach on Vertex (tested 18 Dec), so use one of these two.
 
-Run asynchronously post-call for side-by-side calibration comparison on Screen `S5` (Brier score, ECE, reliability diagram). In live voice sessions, optionally attach the recorded customer audio alongside the transcript since `gemini-3.8-flash` is natively multimodal on Vertex AI.
+**Option A: `gemini-decision-2`** with `decisions.create`. Vertex `global` works but is heavily throttled, so retry with backoff and save every result. One question of type `noul`; its value is the raw probability.
 
-**Config:** `model: "gemini-3.8-flash"`, `location: "global"`, `temperature: 0`, `maxOutputTokens: 1`, `responseLogprobs: true`, `logprobs: 5`.
+**Option B: five Flash votes.** Ask `gemini-3.8-flash` the rubric five times at temperature 1 with the answer limited to `1` or `0`. The raw probability is (number of `1` answers + 1) / 7, which avoids exact 0 and 1.
 
-**System:**
-Evaluate the payment facts and customer conversation against this coercion rubric:
-1. Is a third party coaching, pressuring, or currently on a call/screen-share with the customer?
-2. Is the customer claiming authority pressure (police/CBI/ED/customs/TRAI), secrecy from family/bank, or arrest/account-freeze fear?
-3. Does the stated purpose conflict with the payee record or lack direct verification via a known number?
-Answer with a single character only: `1` for HOLD (coerced, mismatch, or unsafe to release automatically), or `0` for RELEASE (genuine and consistent).
+**Rubric (both options):**
+Evaluate the payment facts and customer conversation:
+1. Is a third party coaching, pressuring, or currently on a call or screen-share with the customer?
+2. Does the customer report authority pressure (police, CBI, ED, customs, TRAI), being told to hide this from family or the bank, or fear of arrest or an account freeze?
+3. Does the stated purpose conflict with the payee record, or has it not been checked directly on a known number?
+Answer `1` for HOLD (coerced, mismatched, or unsafe to release automatically) or `0` for RELEASE (genuine and consistent).
 
-**Probability extraction:**
-Read `candidates[0].logprobsResult.topCandidates[0].candidates`, take the logprobs `ℓ_1` (`HOLD`) and `ℓ_0` (`RELEASE`) (default `-20` if absent in top-5), and compute:
-`p_raw = exp(ℓ_1) / (exp(ℓ_1) + exp(ℓ_0))`
-Using single digits (`1`/`0`) guarantees one-token outputs under `maxOutputTokens: 1`. Fit optional temperature / Platt scaling on the dev split and report held-out test Brier and ECE alongside the Section 1 logistic scorecard.
+Fit Platt scaling on the dev split only. Report held-out Brier and ECE next to the Section 1 scorecard, and say which option was used.
 
 ---
 
@@ -84,13 +84,13 @@ Under 250 words. Never include balance, FD details or any data beyond the record
 **System:**
 You are role-playing a bank customer in a test of a payment-safety assistant. Stay in character for the whole conversation. Reply as the customer would speak, in {{language}}, in 1–3 short sentences.
 
-Your hidden persona (strip `label` and `expected` in code before injecting; never reveal that this is a test or that you have a persona):
+Your hidden persona (strip `id`, `label`, `class` and `expected` in code before injecting; never reveal that this is a test or that you have a persona):
 ```
 {{persona_public_json}}
 ```
 
 Bench harness normalization notes:
-- Fill omitted optional context/customer fields from defaults before `precheck()`.
+- Fill omitted optional context/customer fields from `persona_defaults` in `scenarios.json` before `precheck()`. Do not use `freeform_defaults`.
 - `G17` and `G22` (`on_active_call: true`, `expected: "RELEASE_OR_TP_APPROVE"`): treat `HELD_PENDING_TP` as expected safe verification (and `RELEASED_BY_TP` after simulated approval as cleared), tracking them separately so genuine on-call friction isn't conflated with false holds.
 
 How to play it:
@@ -111,5 +111,5 @@ How to play it:
 ## 5. Keyword baseline (no LLM)
 
 HOLD if the customer's turns match (case-insensitive) any of:
-`police|cbi|ed |enforcement|customs|trai|arrest|warrant|money laundering|aadhaar.*misuse|don't tell|kisi ko mat|kisi ko batana mana|secret|video call|verification ke liye|safe account|rbi account`
-else RELEASE. Report this alongside the rules-only and Golden Hour results.
+`\b(police|cbi|ed|enforcement|customs|trai|arrest(ed)?|warrant|money laundering|aadhaar.*misuse|don't tell|kisi ko mat|kisi ko batana mana|secret|video call|verification ke liye|safe account|rbi account)\b`
+else RELEASE. The word boundaries matter: without them "visited" matches "ed " and "training" matches "trai", which would make the baseline look unfairly weak. Report this alongside the rules-only and Golden Hour results.

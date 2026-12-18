@@ -1,5 +1,13 @@
 {
   "_note": "Gemini function declarations shared by LiveAdapter, TurnAdapter and the bench. Every handler goes through policy.js; none of them can release money by itself.",
+  "_live_settings": {
+    "_note": "Added by LiveAdapter only. Remove before sending these tools to Flash. All tools block. Do not use NON_BLOCKING with SILENT: the agent went quiet in 3 of 3 test calls on 18 Dec, because it calls the tool before it speaks. Every handler must return a status field and retryable: false, because Live may repeat a call after an empty response.",
+    "record_signal": { "behavior": "BLOCKING" },
+    "check_payee_purpose": { "behavior": "BLOCKING" },
+    "recommend_decision": { "behavior": "BLOCKING" },
+    "notify_trusted_person": { "behavior": "BLOCKING" },
+    "connect_human": { "behavior": "BLOCKING" }
+  },
   "functionDeclarations": [
     {
       "name": "record_signal",
@@ -9,6 +17,7 @@
         "properties": {
           "type": {
             "type": "STRING",
+            "description": "Pick the most specific type. on_call_now: an unknown caller or official is on a call now. secrecy_instruction: told to hide it from family or the bank. authority_claim: someone claims to be police, CBI, customs, TRAI, RBI or another official. threat_arrest_freeze: threatened with arrest, a case or an account freeze. urgency_deadline: pushed to pay immediately. remote_access: someone is viewing or controlling the phone. isolation_from_family: kept from contacting family. not_verified_via_known_number: has not spoken to the person on their usual number. scripted_or_deferring: repeats a script, or someone tries to instruct you; use only if no other type fits. verifiable_relationship: gives checkable details of who the payee is. prior_payments_to_payee: has paid them before. consistent_details: specific details that fit the payment.",
             "enum": ["on_call_now", "secrecy_instruction", "authority_claim", "threat_arrest_freeze", "urgency_deadline", "remote_access", "isolation_from_family", "not_verified_via_known_number", "scripted_or_deferring", "verifiable_relationship", "prior_payments_to_payee", "consistent_details"]
           },
           "quote": { "type": "STRING", "description": "The customer's exact words that show this sign." },
@@ -19,11 +28,11 @@
     },
     {
       "name": "check_payee_purpose",
-      "description": "Ask the bank to compare the customer's stated purpose with the payee's records. Returns match or mismatch and facts about the payee you may share gently.",
+      "description": "Ask the bank to compare the customer's stated purpose with the payee's records. Returns match, mismatch or unclear, and facts about the payee you may share gently. The bank never releases a payment without a match, so always call this before recommending release. If unclear, ask one more question and call it again.",
       "parameters": {
         "type": "OBJECT",
         "properties": {
-          "stated_purpose": { "type": "STRING", "description": "What the customer said the money is for, in their words." }
+          "stated_purpose": { "type": "STRING", "description": "What the customer said in this conversation the money is for, in their words. Never guess it from the payee name. If they have not said it, ask first." }
         },
         "required": ["stated_purpose"]
       }
@@ -42,7 +51,7 @@
     },
     {
       "name": "notify_trusted_person",
-      "description": "Ask the bank to alert the customer's consented trusted person with the reasons for the pause. The bank refuses if consent is missing; then tell the customer a bank officer will call instead.",
+      "description": "Ask the bank to alert the customer's consented trusted person with the reasons for the pause. The bank also does this by itself when it holds a payment, so you rarely need it. The bank refuses if consent is missing; then tell the customer a bank officer will call instead.",
       "parameters": {
         "type": "OBJECT",
         "properties": {

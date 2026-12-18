@@ -73,6 +73,8 @@ Computed from simulated bank, device, and payee telemetry:
   - *Mitigating signals:* `verifiable_relationship` (`-0.8`), `prior_payments_to_payee` (`-0.8`), `consistent_details` (`-0.5`).
   - Every LLM-reported signal requires an exact customer quote and `confidence >= 0.5`.
 - **Scorecard formula:** `logit = -1.8 + 0.15 * precheck.points + Σ (weight * confidence)`, calibrated with Platt scaling `(a, b)` fitted on the synthetic dev split (`release_max_risk_score = 0.35`).
+- **Release gate (updated 18 Dec):** the scorer runs *inside* `recommend_decision`, before an AMBER release is confirmed (6 s limit, then hold), because a check after the call could not undo a release. Release also needs `check_payee_purpose` to return `match` on a purpose **quoted from the customer**, never one taken from the memo or payee name.
+- **Automatic alert:** entering `HELD_PENDING_TP` always alerts the consented Trusted Person from the server, so the spoken line "I'm letting Priya know" is true even if the agent skips the tool.
 - **Mule watchlist loop:** Any case reaching `REJECTED_BY_TP`, `REJECTED_BY_HUMAN`, or `REJECTED_TIMEOUT` with a hard signal adds the beneficiary account to Firestore `watchlist/{payeeAcct}`, surfacing `"Payee linked to other held payments"` and starting future transfers to that payee in `RED`.
 
 ---
@@ -153,10 +155,10 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
   --service-account=gh-run@project-cc45e82a-de82-446a-831.iam.gserviceaccount.com \
   --set-env-vars=LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen
 ```
-*(No `--use-http2` due to WebSockets; `min-instances=1` eliminates cold starts during async judging.)*
+*(No `--use-http2` due to WebSockets. `min-instances=1` avoids cold starts, from the first deploy until judging ends: about $0.43 a day idle. Add `--build-service-account` so builds stop using the default compute account.)*
 
 - **Least privilege:** `gh-run` receives only `roles/aiplatform.user` and `roles/datastore.user`. Synthetic data only; zero real PII.
-- **Cost & abuse shields:** 4-min (`240 s`) max Live session · per-IP cap (5 voice sessions/h) · global daily Firestore counter dropping to text-only mode above cap · rate-limited live bench runs · GCP budget alerts (`₹2k / ₹5k / ₹10k`) · `/healthz` Live probe with `"voice degraded → text"` UI banner · `<data>` wrapping around untrusted inputs (`payee.name`, `payment.memo`, user messages).
+- **Cost & abuse shields:** 4-min (`240 s`) max Live session · per-IP cap (5 voice sessions/h) · global daily Firestore counter dropping to text-only mode above cap · rate-limited live bench runs · GCP budget alerts (`₹2k / ₹5k / ₹10k`) · `/healthz` Live probe with `"voice degraded → text"` UI banner · `<data>` wrapping around untrusted inputs (`payee.name`, user messages; `payment.memo` goes to the scorer only).
 - **Voice reliability:** Browser `getUserMedia` (`echoCancellation`, `noiseSuppression`, `autoGainControl`) → AudioWorklet resampling 48 kHz → 16 kHz PCM16 (40 ms chunks) · 24 kHz playback with ~120 ms jitter buffer · flush buffer on `interrupted` · **"Using speakers? Tap to talk"** half-duplex toggle · fallback ladder: `Live Voice → Live Text → Flash HTTP Text`. Target p50 speech-end to first audio `< 1.2 s`.
 
 ---
@@ -194,7 +196,7 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
 
 | File | Purpose |
 |---|---|
-| [content/policy.json](content/policy.json) | `policy-0.2`: pre-check points, `hard_red`, strict `RED -> GREEN -> AMBER` band rules, 13 signals, prior intercept/weights/Platt parameters, decision invariants, bilingual fixed tool response lines |
+| [content/policy.json](content/policy.json) | `policy-0.3`: pre-check points, `hard_red`, strict `RED -> GREEN -> AMBER` band rules, 13 signals, prior intercept/weights/Platt parameters, decision invariants, bilingual fixed tool response lines |
 | [content/tools.json](content/tools.json) | Gemini function declarations shared across `LiveAdapter`, `TurnAdapter`, and `bench/` |
 | [content/system_prompt.md](content/system_prompt.md) | Parameterized agent system prompt (`<data>` untrusted isolation, opening script, process questions, coaching normalization) |
 | [content/prompts_scorer_and_bench.md](content/prompts_scorer_and_bench.md) | Post-call Flash evidence scorer, optional second scorer, Hydrogen case narrative, simulated customer, adaptive attacker, and regex keyword baseline |
@@ -208,14 +210,14 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
 
 ### Priority Tiers (Cut from bottom if short on time)
 - **P0 (Must Ship):** `policy.js` engine · `agentCore.js` + `TurnAdapter` text chat · `Bharat Bank` flow (3 scenarios + free-form) · Agent X-ray panel · Priya's SSE view · Case file (Flash scorecard) · Live Cloud Run URL.
-- **P1 (Strong Win Bar):** `LiveAdapter` voice with tap-to-talk & fallback ladder · **Watch it stop a scam** (`Hydrogen ⇄ agentCore`) · Bench (`~60` personas) + `S5 Evidence` page · Hydrogen case narrative · Mule watchlist · 1930 complaint prefill · README + architecture diagram + 2-min demo video.
+- **P1 (Strong Win Bar):** `LiveAdapter` voice with tap-to-talk & fallback ladder · **Watch it stop a scam** (`Hydrogen ⇄ agentCore`) · Bench (`~60` personas) + `S5 Evidence` page · Hydrogen case narrative · Mule watchlist · 1930 complaint prefill · README + architecture diagram + 2-min demo video · `infra/setup.sh`, `infra/teardown.sh`, `cloudbuild.yaml` and one error alert policy.
 - **P2 (Differentiators):** **Beat the Branch Manager** leaderboard *(promote to P1 once bench harness runs cleanly)* · Second scorer (section 7) · Priya's 15 s voice note · Adaptive-attacker curve · Threshold slider · Cohen's κ.
 
 ### Execution Schedule
 - **Fri 18 Dec — Pre-Sprint & Morning (`08:05–13:00 IST`)**
   - ✅ Done by `12:00`: Firestore, `gh-run` IAM, budget alerts, Gemini skills, shared `AGENTS.md`, and Node calls to Live, Flash and Hydrogen on Vertex.
-  - `12:00–12:20`: Sign Antigravity in to the temporary account, create the GitHub repo, and ask a mentor the open question below.
-  - `12:20–13:00`: Repo skeleton, config file and `policy.js` with tests → **First Cloud Run deploy to the personal project** (a bare page is enough) → public URL works.
+  - `12:00–12:20`: Sign Antigravity in to the temporary account, and create the GitHub repo (done).
+  - `12:20–13:00`: Repo skeleton, `infra/setup.sh` (separate build and runtime accounts), config file and `policy.js` with tests → **First Cloud Run deploy to the personal project** (a bare page is enough) → public URL works.
 - **Fri 18 Dec — Afternoon & Evening (`14:00–Late IST`)**
   - `14:00–15:00`: `agentCore.js`, `/api/cases`, `/api/turn`, text chat UI, `sharma_digital_arrest` end-to-end → **Mrs Sharma gets `HELD_PENDING_TP` with quoted signals**. Redeploy.
   - `15:00–16:30`: `LiveAdapter` voice WebSocket + AudioWorklet + X-ray live tool events + tap-to-talk → **Voice Mrs Sharma held cleanly**.
@@ -230,7 +232,7 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
 
 ### Technical Risks to Verify Day-1
 1. Read the primary **RBI Nov 2026 draft TPM directions** text before quoting clause numbers in README/UI.
-2. Verify `NON_BLOCKING` tool call behaviour (5 parallel Live sessions in `asia-south1` already pass; go higher only if needed) and Chrome AEC interaction with Web Audio playback on laptop speakers.
+2. ✅ Live tools all block, and 13 parallel Live sessions in `asia-south1` pass. Still to check: Chrome AEC interaction with Web Audio playback on laptop speakers.
 3. ✅ `interactions.create` works with `gemini-4-hydrogen` on Vertex at `global`.
 4. Disclose in README that Live audio is processed in Mumbai, but Flash and Hydrogen calls use the `global` endpoint, so text may leave India (synthetic demo data only).
-5. **Ask a mentor:** are spec files written before the sprint allowed? (Deploying from the personal Cloud project is settled: the event guide says the temporary account is optional.)
+5. **Time to clear:** the opening alone takes about 20 s of speech, so "under 40 s" is tight for voice. Measure it with a real person before claiming it.

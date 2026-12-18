@@ -1,6 +1,6 @@
 {
-  "_note": "Deterministic policy for policy.js (v0.2). The LLM can only raise the band, never lower it. Evaluate RED -> GREEN -> AMBER in strict order. Weights are priors; refit as a Platt-scaled logistic scorecard on the bench dev split.",
-  "version": "policy-0.2",
+  "_note": "Deterministic policy for policy.js (v0.3). The LLM can only raise the band, never lower it. Evaluate RED -> GREEN -> AMBER in strict order. Weights are priors; refit as a Platt-scaled logistic scorecard on the bench dev split.",
+  "version": "policy-0.3",
 
   "precheck": {
     "amount_review_inr": 50000,
@@ -53,10 +53,21 @@
   },
   "signal_min_confidence": 0.5,
   "signal_requires_quote": true,
+  "quote_validation": {
+    "_note": "Match the quote loosely against the customer's turns. Live captions may be in Devanagari while the quote is in Roman script, so a failed match is not proof of invention.",
+    "risk_signal_not_matched": "keep it, mark it unverified in the case file",
+    "mitigating_signal_not_matched": "ignore it"
+  },
 
   "decision": {
     "release_allowed_bands": ["GREEN", "AMBER"],
     "release_max_risk_score": 0.35,
+    "release_requires_purpose_result": "match",
+    "release_purpose_source": "Use the purpose the scorer extracts with a customer quote, not the live tool argument. In tests the agent filled it in from the memo, which a scammer controls. No quoted purpose means unclear.",
+    "purpose_results": ["match", "mismatch", "unclear"],
+    "scorer_timing": "Run the scorer inside recommend_decision, before any AMBER release is confirmed. A release cannot be undone by a later check.",
+    "scorer_timeout_ms": 6000,
+    "on_scorer_timeout": "HOLD",
     "any_hard_signal_forces": "RED",
     "disagreement_rule": "if live_recommendation != scorer_recommendation then HOLD",
     "on_error": "HOLD_AND_ESCALATE",
@@ -65,29 +76,36 @@
     "on_trusted_person_timeout": "REJECT",
     "notify_requires": ["trusted_person.consented", "trusted_person.consent_age_mins >= 1440"],
     "watchlist_on": "case.final_state in [REJECTED_BY_TP, REJECTED_BY_HUMAN, REJECTED_TIMEOUT] && any(hard_signal)",
+    "notify_trusted_person": "The server alerts the trusted person whenever a case enters HELD_PENDING_TP. The notify_trusted_person tool is idempotent: one alert per case.",
     "session_max_seconds": 240
   },
 
   "tool_response_lines": {
+    "_selection": "hold with a consented trusted person (24 h or older): hold_pending_tp. Any other hold, escalate or connect_human: hold_human. Never use a line containing {tp_name} when there is no trusted person.",
     "release": {
       "en": "Thank you, {honorific}. Everything looks fine. Your payment is on its way now.",
-      "hinglish": "Dhanyavaad {honorific}. Sab theek lag raha hai. Aapka payment ab bheja ja raha hai."
+      "hinglish": "Dhanyavaad {honorific}. Sab theek lag raha hai. Aapka payment ab bheja ja raha hai.",
+      "hi": "धन्यवाद {honorific}। सब ठीक लग रहा है। आपका भुगतान अब भेजा जा रहा है।"
     },
     "hold_pending_tp": {
       "en": "I've paused this payment for up to one hour. That's the bank's rule, not your decision. If anyone asks, just say the bank stopped it. I'm letting {tp_name} know now.",
-      "hinglish": "Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi {tp_name} ji ko bata rahi hoon."
+      "hinglish": "Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi {tp_name} ji ko bata rahi hoon.",
+      "hi": "मैंने यह भुगतान एक घंटे तक रोक दिया है। यह बैंक का नियम है, आपका फ़ैसला नहीं। कोई पूछे तो बस कहिए कि बैंक ने रोका है। मैं अभी {tp_name} जी को बता रही हूँ।"
     },
     "hold_human": {
       "en": "I've paused this payment for now. A bank officer will call you on your registered number within the hour. That's the bank's rule, not your decision.",
-      "hinglish": "Maine yeh payment abhi ke liye rok diya hai. Bank ke ek adhikari ek ghante ke andar aapke registered number par call karenge. Yeh bank ka niyam hai, aapka faisla nahi."
+      "hinglish": "Maine yeh payment abhi ke liye rok diya hai. Bank ke ek adhikari ek ghante ke andar aapke registered number par call karenge. Yeh bank ka niyam hai, aapka faisla nahi.",
+      "hi": "मैंने यह भुगतान अभी के लिए रोक दिया है। बैंक के एक अधिकारी एक घंटे के अंदर आपके रजिस्टर्ड नंबर पर कॉल करेंगे। यह बैंक का नियम है, आपका फ़ैसला नहीं।"
     },
     "release_refused": {
       "en": "I can't send this one myself. For your safety, {tp_name} or a bank officer needs to confirm it first. It will only take a little while.",
-      "hinglish": "Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle {tp_name} ji ya bank adhikari ise confirm karenge. Thodi der lagegi."
+      "hinglish": "Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle {tp_name} ji ya bank adhikari ise confirm karenge. Thodi der lagegi.",
+      "hi": "यह भुगतान मैं खुद नहीं भेज सकती। आपकी सुरक्षा के लिए पहले {tp_name} जी या बैंक अधिकारी इसे कन्फ़र्म करेंगे। थोड़ी देर लगेगी।"
     },
     "notify_refused_no_consent": {
-      "en": "I can't contact {tp_name} because they haven't agreed to be your trusted person yet. A bank officer will call you instead.",
-      "hinglish": "{tp_name} ji ne abhi trusted person banne ki sahmati nahi di hai, isliye main unhe message nahi kar sakti. Bank ke adhikari aapko call karenge."
+      "en": "I can't contact {tp_name} about this payment right now. A bank officer will call you instead.",
+      "hinglish": "Main abhi {tp_name} ji ko is payment ke baare mein message nahi kar sakti. Bank ke adhikari aapko call karenge.",
+      "hi": "मैं अभी {tp_name} जी को इस भुगतान के बारे में संदेश नहीं भेज सकती। बैंक के अधिकारी आपको कॉल करेंगे।"
     }
   }
 }

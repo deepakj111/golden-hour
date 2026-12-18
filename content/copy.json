@@ -1,5 +1,5 @@
 {
-  "_note": "UI copy, v0.1 draft. Keys: en (English), hinglish (Roman Hindi), hi (Devanagari). Captions show hi + hinglish line under it. Never use 'FRAUD' or red on the customer's screens.",
+  "_note": "UI copy, v0.2. Missing language: hinglish falls back to en, hi falls back to en. Keys: en (English), hinglish (Roman Hindi), hi (Devanagari). Captions show hi + hinglish line under it. Never use 'FRAUD' or red on the customer's screens.",
 
   "landing": {
     "h1": { "en": "Scammers coach seniors to send their own money. Golden Hour is the bank manager who asks, \"Are you okay?\"" },
