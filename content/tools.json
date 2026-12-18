@@ -1,0 +1,66 @@
+{
+  "_note": "Gemini function declarations shared by LiveAdapter, TurnAdapter and the bench. Every handler goes through policy.js; none of them can release money by itself.",
+  "functionDeclarations": [
+    {
+      "name": "record_signal",
+      "description": "Record one warning or mitigating sign heard in the conversation, with the customer's exact words. Call it every time you hear one. No quote means no signal. Only record secrecy_instruction if someone else told or pressured the customer to hide the payment from family or the bank (never for a customer's own personal surprise gift).",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "type": {
+            "type": "STRING",
+            "enum": ["on_call_now", "secrecy_instruction", "authority_claim", "threat_arrest_freeze", "urgency_deadline", "remote_access", "isolation_from_family", "not_verified_via_known_number", "scripted_or_deferring", "verifiable_relationship", "prior_payments_to_payee", "consistent_details"]
+          },
+          "quote": { "type": "STRING", "description": "The customer's exact words that show this sign." },
+          "confidence": { "type": "NUMBER", "description": "0 to 1." }
+        },
+        "required": ["type", "quote", "confidence"]
+      }
+    },
+    {
+      "name": "check_payee_purpose",
+      "description": "Ask the bank to compare the customer's stated purpose with the payee's records. Returns match or mismatch and facts about the payee you may share gently.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "stated_purpose": { "type": "STRING", "description": "What the customer said the money is for, in their words." }
+        },
+        "required": ["stated_purpose"]
+      }
+    },
+    {
+      "name": "recommend_decision",
+      "description": "Recommend what should happen to the payment. The bank's policy engine makes the final decision and returns it with a line for you to say. Always say that line.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "action": { "type": "STRING", "enum": ["release", "hold", "escalate"] },
+          "reason": { "type": "STRING", "description": "One sentence, for the audit log." }
+        },
+        "required": ["action", "reason"]
+      }
+    },
+    {
+      "name": "notify_trusted_person",
+      "description": "Ask the bank to alert the customer's consented trusted person with the reasons for the pause. The bank refuses if consent is missing; then tell the customer a bank officer will call instead.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "reason_codes": { "type": "ARRAY", "items": { "type": "STRING" }, "description": "Signal types that justify the alert." }
+        },
+        "required": ["reason_codes"]
+      }
+    },
+    {
+      "name": "connect_human",
+      "description": "Escalate to a human bank officer, when the customer asks for a person, is distressed, or you are unsure.",
+      "parameters": {
+        "type": "OBJECT",
+        "properties": {
+          "reason": { "type": "STRING" }
+        },
+        "required": ["reason"]
+      }
+    }
+  ]
+}

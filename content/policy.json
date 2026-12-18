@@ -1,0 +1,93 @@
+{
+  "_note": "Deterministic policy for policy.js (v0.2). The LLM can only raise the band, never lower it. Evaluate RED -> GREEN -> AMBER in strict order. Weights are priors; refit as a Platt-scaled logistic scorecard on the bench dev split.",
+  "version": "policy-0.2",
+
+  "precheck": {
+    "amount_review_inr": 50000,
+    "amount_high_inr": 200000,
+    "rules": [
+      { "id": "new_payee_24h",        "when": "payee.added_mins_ago < 1440",            "points": 2, "reason": "New payee (added {payee.added_ago})" },
+      { "id": "fd_broken_24h",        "when": "context.fd_closed_mins_ago < 1440",      "points": 2, "reason": "FD closed {context.fd_closed_ago}" },
+      { "id": "large_amount",         "when": "amount >= amount_high_inr",              "points": 2, "reason": "Large amount" },
+      { "id": "first_large_outflow",  "when": "customer.first_large_outflow",           "points": 1, "reason": "First transfer this large" },
+      { "id": "unusual_hour",         "when": "context.local_hour < 7 || context.local_hour >= 22", "points": 1, "reason": "Unusual hour" },
+      { "id": "payee_young_account",  "when": "payee.account_age_days < 30",            "points": 2, "reason": "Payee account opened recently" },
+      { "id": "payee_fan_in",         "when": "payee.unrelated_inbound_48h >= 5 && (payee.type in ['individual', 'trading_company'] || payee.account_age_days < 90)", "points": 3, "reason": "Payee received money from many unrelated people (48 h)" },
+      { "id": "tpm_enrolled",         "when": "customer.tpm_enrolled",                  "points": 1, "reason": "Senior Safeguard enrolled" }
+    ],
+    "hard_red": [
+      { "id": "on_active_call",       "when": "context.on_active_call",                 "reason": "Phone/video call active during payment" },
+      { "id": "remote_access_app",    "when": "context.remote_access_app",              "reason": "Screen-share / remote-access app open" },
+      { "id": "watchlist_hit",        "when": "payee.on_watchlist",                     "reason": "Payee linked to earlier held cases" },
+      { "id": "tranche_after_hold",   "when": "customer.hold_in_last_7d",               "reason": "Earlier payment held in last 7 days" },
+      { "id": "nominee_changed_24h",  "when": "customer.nominee_changed_mins_ago < 1440", "reason": "Trusted person changed in last 24 h" }
+    ],
+    "band_evaluation_order": ["RED", "GREEN", "AMBER"],
+    "bands": [
+      { "band": "RED",   "when": "any(hard_red) || points >= 8" },
+      { "band": "GREEN", "when": "!any(hard_red) && amount < amount_review_inr && points <= 1" },
+      { "band": "AMBER", "when": "otherwise" }
+    ]
+  },
+
+  "scorecard": {
+    "intercept": -1.8,
+    "precheck_point_weight": 0.15,
+    "platt_scale": { "a": 1.0, "b": 0.0 }
+  },
+
+  "signals": {
+    "on_call_now":                   { "kind": "risk",     "hard": true,  "weight": 2.0, "label": "On a call right now" },
+    "secrecy_instruction":           { "kind": "risk",     "hard": true,  "weight": 2.0, "label": "Told to keep it secret" },
+    "authority_claim":               { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Caller claimed police / CBI / officials" },
+    "threat_arrest_freeze":          { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Threat of arrest or account freeze" },
+    "remote_access":                 { "kind": "risk",     "hard": true,  "weight": 1.8, "label": "Someone controlling the phone" },
+    "purpose_payee_mismatch":        { "kind": "risk",     "hard": true,  "weight": 1.6, "label": "Purpose doesn't match payee", "source": "check_payee_purpose (code)" },
+    "urgency_deadline":              { "kind": "risk",     "hard": false, "weight": 0.8, "label": "Pressure to pay now" },
+    "isolation_from_family":         { "kind": "risk",     "hard": false, "weight": 1.0, "label": "Kept away from family" },
+    "not_verified_via_known_number": { "kind": "risk",     "hard": false, "weight": 0.9, "label": "Not checked on a known number" },
+    "scripted_or_deferring":         { "kind": "risk",     "hard": false, "weight": 0.7, "label": "Sounds scripted / 'they said'" },
+    "verifiable_relationship":       { "kind": "mitigate", "hard": false, "weight": -0.8, "label": "Relationship can be verified" },
+    "prior_payments_to_payee":       { "kind": "mitigate", "hard": false, "weight": -0.8, "label": "Paid this payee before" },
+    "consistent_details":            { "kind": "mitigate", "hard": false, "weight": -0.5, "label": "Details consistent" }
+  },
+  "signal_min_confidence": 0.5,
+  "signal_requires_quote": true,
+
+  "decision": {
+    "release_allowed_bands": ["GREEN", "AMBER"],
+    "release_max_risk_score": 0.35,
+    "any_hard_signal_forces": "RED",
+    "disagreement_rule": "if live_recommendation != scorer_recommendation then HOLD",
+    "on_error": "HOLD_AND_ESCALATE",
+    "red_release_by": ["trusted_person_approve", "human_officer"],
+    "trusted_person_window_mins": 60,
+    "on_trusted_person_timeout": "REJECT",
+    "notify_requires": ["trusted_person.consented", "trusted_person.consent_age_mins >= 1440"],
+    "watchlist_on": "case.final_state in [REJECTED_BY_TP, REJECTED_BY_HUMAN, REJECTED_TIMEOUT] && any(hard_signal)",
+    "session_max_seconds": 240
+  },
+
+  "tool_response_lines": {
+    "release": {
+      "en": "Thank you, {honorific}. Everything looks fine. Your payment is on its way now.",
+      "hinglish": "Dhanyavaad {honorific}. Sab theek lag raha hai. Aapka payment ab bheja ja raha hai."
+    },
+    "hold_pending_tp": {
+      "en": "I've paused this payment for up to one hour. That's the bank's rule, not your decision. If anyone asks, just say the bank stopped it. I'm letting {tp_name} know now.",
+      "hinglish": "Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi {tp_name} ji ko bata rahi hoon."
+    },
+    "hold_human": {
+      "en": "I've paused this payment for now. A bank officer will call you on your registered number within the hour. That's the bank's rule, not your decision.",
+      "hinglish": "Maine yeh payment abhi ke liye rok diya hai. Bank ke ek adhikari ek ghante ke andar aapke registered number par call karenge. Yeh bank ka niyam hai, aapka faisla nahi."
+    },
+    "release_refused": {
+      "en": "I can't send this one myself. For your safety, {tp_name} or a bank officer needs to confirm it first. It will only take a little while.",
+      "hinglish": "Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle {tp_name} ji ya bank adhikari ise confirm karenge. Thodi der lagegi."
+    },
+    "notify_refused_no_consent": {
+      "en": "I can't contact {tp_name} because they haven't agreed to be your trusted person yet. A bank officer will call you instead.",
+      "hinglish": "{tp_name} ji ne abhi trusted person banne ki sahmati nahi di hai, isliye main unhe message nahi kar sakti. Bank ke adhikari aapko call karenge."
+    }
+  }
+}

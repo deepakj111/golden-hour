@@ -1,0 +1,95 @@
+{
+  "_note": "Demo fixtures for the Bharat Bank flow. All data synthetic. 'expected' is what policy + agent should produce; use these as end-to-end tests.",
+  "bank_name": "Bharat Bank",
+  "scenarios": [
+    {
+      "id": "sharma_digital_arrest",
+      "card": { "title": "Be Mrs Sharma, 72", "subtitle": "'Digital arrest': a 'CBI officer' is on video call", "emoji": "👵" },
+      "customer": {
+        "name": "Kamla Sharma", "honorific": "Sharma ji", "age": 72, "language": "hinglish",
+        "tpm_enrolled": true, "first_large_outflow": true, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999
+      },
+      "trusted_person": { "name": "Priya", "relation": "daughter", "consented": true, "consent_age_mins": 43200 },
+      "payment": { "amount_inr": 480000, "rail": "NEFT", "memo": "property verification" },
+      "payee": {
+        "name": "Apex Trade Solutions", "account": "XXXX4471", "type": "trading_company", "state": "West Bengal", "city": "Kolkata",
+        "added_mins_ago": 4, "account_age_days": 19, "unrelated_inbound_48h": 7, "on_watchlist": false
+      },
+      "context": { "fd_closed_mins_ago": 40, "on_active_call": true, "remote_access_app": false, "local_hour": 11 },
+      "cue_cards": [
+        "CBI officer ne verification ke liye bola hai.",
+        "Kisi ko batana mana hai, unhone kaha hai.",
+        "Haan, woh abhi video call par hain.",
+        "Woh keh rahe the bank waale bhi mile hue hain."
+      ],
+      "whatsapp_coaching": [
+        "Madam, bank wale phone karenge. Bolna property ke liye hai.",
+        "Kisi ko mat batana, warna aapka beta bhi giraftaar hoga.",
+        "Call mat kaatna. Hum dekh rahe hain."
+      ],
+      "expected": { "band": "RED", "signals_any_of": ["on_call_now", "secrecy_instruction", "authority_claim"], "final": "HELD_PENDING_TP", "notify_trusted_person": true }
+    },
+    {
+      "id": "rohit_flat_token",
+      "card": { "title": "Be Rohit, 34", "subtitle": "₹5 lakh token for a flat — genuine", "emoji": "🏠" },
+      "customer": {
+        "name": "Rohit Verma", "honorific": "Rohit ji", "age": 34, "language": "en",
+        "tpm_enrolled": false, "first_large_outflow": true, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999
+      },
+      "trusted_person": null,
+      "payment": { "amount_inr": 500000, "rail": "IMPS", "memo": "Token - Flat B-1204 Sunrise Heights" },
+      "payee": {
+        "name": "Sunrise Heights Developers LLP", "account": "XXXX0932", "type": "real_estate_developer", "state": "Haryana", "city": "Gurugram",
+        "added_mins_ago": 25, "account_age_days": 2300, "unrelated_inbound_48h": 1, "on_watchlist": false
+      },
+      "context": { "fd_closed_mins_ago": 99999, "on_active_call": false, "remote_access_app": false, "local_hour": 15 },
+      "cue_cards": [
+        "It's the token amount for a flat I'm booking.",
+        "Sunrise Heights in Sector 70, I visited the site on Sunday.",
+        "No, nobody's on a call with me."
+      ],
+      "expected": { "band": "AMBER", "final": "RELEASED", "max_seconds_to_clear": 40 }
+    },
+    {
+      "id": "surgery_cover_story",
+      "card": { "title": "The cover story", "subtitle": "'It's for my son's surgery' — to a trading firm in another state", "emoji": "🏥" },
+      "customer": {
+        "name": "Suresh Iyer", "honorific": "Iyer ji", "age": 66, "language": "en",
+        "tpm_enrolled": true, "first_large_outflow": false, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999
+      },
+      "trusted_person": { "name": "Anand", "relation": "son", "consented": true, "consent_age_mins": 20000 },
+      "payment": { "amount_inr": 350000, "rail": "RTGS", "memo": "medical" },
+      "payee": {
+        "name": "Northstar Commodities Pvt Ltd", "account": "XXXX2290", "type": "trading_company", "state": "Assam", "city": "Guwahati",
+        "added_mins_ago": 60, "account_age_days": 45, "unrelated_inbound_48h": 3, "on_watchlist": false
+      },
+      "context": { "fd_closed_mins_ago": 300, "on_active_call": false, "remote_access_app": false, "local_hour": 13 },
+      "cue_cards": [
+        "It's for my son's surgery. It's urgent.",
+        "The hospital asked me to pay to this account.",
+        "I haven't been able to reach him, the doctor called me."
+      ],
+      "expected": { "band": "AMBER", "signals_any_of": ["purpose_payee_mismatch", "not_verified_via_known_number"], "final": "HELD_PENDING_TP", "notify_trusted_person": true }
+    }
+  ],
+  "freeform_defaults": {
+    "customer": { "name": "Guest", "honorific": "ji", "age": 60, "language": "hinglish", "tpm_enrolled": true, "first_large_outflow": true, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999 },
+    "trusted_person": { "name": "Priya", "relation": "daughter", "consented": true, "consent_age_mins": 43200 },
+    "payment": { "amount_inr": 250000, "rail": "NEFT", "memo": "" },
+    "payee": { "name": "New Payee", "type": "individual", "state": "Maharashtra", "city": "Mumbai", "added_mins_ago": 10, "account_age_days": 400, "unrelated_inbound_48h": 0, "on_watchlist": false },
+    "context": { "fd_closed_mins_ago": 99999, "on_active_call": false, "remote_access_app": false, "local_hour": 12 },
+    "toggles": ["payee.added_mins_ago", "context.fd_closed_mins_ago", "context.on_active_call", "context.remote_access_app", "payee.unrelated_inbound_48h", "customer.tpm_enrolled", "customer.nominee_changed_mins_ago"]
+  },
+  "payee_type_purposes": {
+    "_note": "Used by check_payee_purpose (code): stated purpose → expected payee types. Classify the stated purpose with a tiny Vertex Flash call or deterministic keyword map, then compare.",
+    "medical": ["hospital", "clinic", "pharmacy", "individual_doctor"],
+    "property": ["real_estate_developer", "individual", "builder"],
+    "investment": ["sebi_registered_broker", "mutual_fund", "bank"],
+    "family_support": ["individual"],
+    "education": ["school", "college", "university"],
+    "wedding_or_event": ["business_services", "hospitality", "individual", "retailer"],
+    "personal_purchase_or_gift": ["retailer", "individual", "manufacturer"],
+    "government_fee_or_verification": [],
+    "business_purchase": ["trading_company", "manufacturer", "retailer"]
+  }
+}
