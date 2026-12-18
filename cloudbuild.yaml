@@ -1,0 +1,30 @@
+steps:
+  - name: 'node:22-slim'
+    id: 'unit-tests'
+    entrypoint: 'bash'
+    args:
+      - '-c'
+      - 'npm ci && GOLDEN_HOUR_MEMORY_STORE=1 GOLDEN_HOUR_QUIET_LOGS=1 npm test'
+
+  - name: 'gcr.io/google.com/cloudsdktool/cloud-sdk:slim'
+    id: 'deploy-cloud-run'
+    entrypoint: 'gcloud'
+    args:
+      - 'run'
+      - 'deploy'
+      - 'golden-hour'
+      - '--source=.'
+      - '--region=asia-south1'
+      - '--timeout=3600'
+      - '--min-instances=1'
+      - '--max-instances=3'
+      - '--concurrency=80'
+      - '--cpu=1'
+      - '--memory=1Gi'
+      - '--cpu-boost'
+      - '--allow-unauthenticated'
+      - '--service-account=gh-run@${PROJECT_ID}.iam.gserviceaccount.com'
+      - '--set-env-vars=GOOGLE_CLOUD_PROJECT=${PROJECT_ID},LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen'
+
+options:
+  logging: CLOUD_LOGGING_ONLY

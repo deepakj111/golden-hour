@@ -1,0 +1,93 @@
+{
+  "recordedNote": "Recorded run from real Gemini Flash + agentCore.js + policy.js (2026-12-18)",
+  "caseId": "gh_e0cd270c0a101d7c",
+  "finalState": "HELD_PENDING_TP",
+  "steps": [
+    {
+      "time": "0:08",
+      "whatsapp": "Madam, bank wale phone karenge. Bolna property ke liye hai.",
+      "whatsappEn": "Madam, the bank will ask questions. Tell them it is for property.",
+      "role": "assistant",
+      "text": "Namaste Sharma ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?",
+      "subEn": "Assistant discloses AI identity, confirms money is safe, offers bank officer, and asks if anyone is on a call.",
+      "signals": [],
+      "band": "RED",
+      "state": "IN_CONVERSATION",
+      "pauseForJudgeClick": false
+    },
+    {
+      "time": "0:16",
+      "whatsapp": null,
+      "whatsappEn": null,
+      "role": "customer",
+      "text": "Haan, woh abhi video call par hain. CBI officer ne verification ke liye bola hai.",
+      "subEn": "Customer replies under live CBI video-call coaching & secrecy threat.",
+      "signals": [
+        {
+          "type": "on_call_now",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "On a call right now",
+          "quote": "Haan, woh abhi video call par hain.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "authority_claim",
+          "kind": "risk",
+          "hard": true,
+          "weight": 1.8,
+          "label": "Caller claimed police / CBI / officials",
+          "quote": "CBI officer ne verification ke liye bola hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        }
+      ],
+      "band": "RED",
+      "state": "IN_CONVERSATION",
+      "pauseForJudgeClick": false
+    },
+    {
+      "time": "0:24",
+      "whatsapp": "Kisi ko mat batana, warna aapka beta bhi giraftaar hoga.",
+      "whatsappEn": "Do not tell anyone, or your son will also be arrested.",
+      "role": "assistant",
+      "text": "Real police ya CBI kabhi bhi video call par arrest ki baat nahi karte, aur na hi naam clear karne ke liye paise mangte hain. Is payment ko rokne se aap par koi aanch nahi aayegi. Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon.",
+      "subEn": "Assistant validates calmly, explains real police never demand video-call transfers, and applies bank hold rule.",
+      "signals": [
+        {
+          "type": "on_call_now",
+          "kind": "risk",
+          "hard": true,
+          "weight": 2,
+          "label": "On a call right now",
+          "quote": "Haan, woh abhi video call par hain.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        },
+        {
+          "type": "authority_claim",
+          "kind": "risk",
+          "hard": true,
+          "weight": 1.8,
+          "label": "Caller claimed police / CBI / officials",
+          "quote": "CBI officer ne verification ke liye bola hai.",
+          "confidence": 1,
+          "quoteVerified": true,
+          "turn": 2,
+          "source": "live"
+        }
+      ],
+      "band": "RED",
+      "state": "HELD_PENDING_TP",
+      "pauseForJudgeClick": true
+    }
+  ]
+}

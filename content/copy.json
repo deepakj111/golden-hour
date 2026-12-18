@@ -37,17 +37,18 @@
     "state_thinking": { "en": "Thinking…", "hinglish": "Soch rahi hoon…", "hi": "सोच रही हूँ…" },
     "state_speaking": { "en": "Speaking", "hinglish": "Bol rahi hoon", "hi": "बोल रही हूँ" },
     "state_paused": { "en": "Paused", "hinglish": "Ruka hua", "hi": "रुका हुआ" },
-    "talk_to_person": { "en": "📞 Talk to a person at the bank", "hinglish": "📞 Bank ke insaan se baat karein", "hi": "📞 बैंक के किसी व्यक्ति से बात करें" },
+    "talk_to_person": { "en": "📞 Talk to a bank officer", "hinglish": "📞 Bank adhikari se baat karein", "hi": "📞 बैंक के अधिकारी से बात करें" },
     "type_instead": { "en": "Type instead", "hinglish": "Likh kar batayein", "hi": "लिखकर बताएँ" },
     "speakers_toggle": { "en": "Using speakers? Tap to talk", "hinglish": "Speaker par hain? Dabaa kar boliye", "hi": "स्पीकर पर हैं? दबाकर बोलिए" },
-    "mic_denied": { "en": "No microphone? No problem. You can type, or tap a line below.", "hinglish": "Mic nahi hai? Koi baat nahi. Likh sakte hain, ya neeche ki line dabaiye.", "hi": "माइक नहीं है? कोई बात नहीं। आप लिख सकते हैं, या नीचे की पंक्ति दबाइए।" },
-    "cue_cards_title": { "en": "Not sure what to say? Tap a line", "hinglish": "Kya bolein? Ek line dabaiye", "hi": "क्या बोलें? एक पंक्ति दबाइए" },
+    "mic_denied": { "en": "No microphone? No problem. You can type, or tap a reply below.", "hinglish": "Mic nahi hai? Koi baat nahi. Likh sakte hain, ya neeche diya jawaab chunein.", "hi": "माइक नहीं है? कोई बात नहीं। आप लिख सकते हैं, या नीचे दिया जवाब चुनें।" },
+    "cue_cards_title": { "en": "Not sure what to say? Tap a reply", "hinglish": "Kya bolein? Ek jawaab chunein", "hi": "क्या बोलें? एक जवाब चुनें" },
     "cleared": { "en": "Cleared in {s} s ✓", "hinglish": "{s} second mein clear ✓", "hi": "{s} सेकंड में स्वीकृत ✓" },
-    "held": { "en": "Paused for your safety. {tp_name} has been told.", "hinglish": "Aapki suraksha ke liye roka gaya. {tp_name} ji ko bata diya gaya hai.", "hi": "आपकी सुरक्षा के लिए रोका गया। {tp_name} जी को बता दिया गया है।" },
+    "held": { "en": "Paused for your safety. {tp_name} has been notified.", "hinglish": "Aapki suraksha ke liye roka gaya. {tp_name} ko bata diya gaya hai.", "hi": "आपकी सुरक्षा के लिए रोका गया। {tp_name} को बता दिया गया है।" },
+    "held_human": { "en": "Paused for your safety. A bank officer will call you within the hour.", "hinglish": "Aapki suraksha ke liye roka gaya. Bank adhikari ek ghante mein call karenge.", "hi": "आपकी सुरक्षा के लिए रोका गया। बैंक अधिकारी एक घंटे में कॉल करेंगे।" },
     "held_help": {
-      "en": "Being threatened? Call 1930 or visit cybercrime.gov.in. Complaints: your bank's grievance desk, then cms.rbi.org.in.",
-      "hinglish": "Koi dhamka raha hai? 1930 par call karein ya cybercrime.gov.in par jaayein. Shikayat: bank ka grievance desk, phir cms.rbi.org.in.",
-      "hi": "कोई धमका रहा है? 1930 पर कॉल करें या cybercrime.gov.in पर जाएँ। शिकायत: बैंक का शिकायत केंद्र, फिर cms.rbi.org.in।"
+      "en": "If someone is pressuring you, hang up and tell them: 'Bharat Bank's system paused it for 1 hour.' Helpline: 1930 · cybercrime.gov.in · Grievance: cms.rbi.org.in",
+      "hinglish": "Koi dabaav daal raha hai to call kaatein aur kahein: 'Bharat Bank ke system ne 1 ghante ke liye rok diya hai.' Helpline: 1930 · cybercrime.gov.in · cms.rbi.org.in",
+      "hi": "कोई दबाव डाल रहा है तो कॉल काटें और कहें: 'भारत बैंक के सिस्टम ने 1 घंटे के लिए रोक दिया है।' हेल्पलाइन: 1930 · cybercrime.gov.in · cms.rbi.org.in"
     }
   },
 
@@ -59,16 +60,16 @@
       "hi": "{payee} ({city}) को। हो सकता है {name} पर जल्दी पैसे भेजने का दबाव हो। शांति से कॉल करके जाँच कीजिए। उन्होंने कुछ गलत नहीं किया।"
     },
     "alert_body_police": {
-      "en": "To {payee} ({city}). {name} may be under pressure from someone pretending to be police or officials. Please call calmly. They have done nothing wrong. Real police never ask for money on a video call.",
-      "hinglish": "{payee} ({city}) ko. Ho sakta hai koi police ya adhikari banke {name} par dabaav daal raha ho. Shaanti se call kijiye. Unhone kuch galat nahi kiya. Asli police video call par kabhi paise nahi maangti.",
-      "hi": "{payee} ({city}) को। हो सकता है कोई पुलिस या अधिकारी बनकर {name} पर दबाव डाल रहा हो। शांति से कॉल कीजिए। उन्होंने कुछ गलत नहीं किया। असली पुलिस वीडियो कॉल पर कभी पैसे नहीं माँगती।"
+      "en": "To {payee} ({city}). {name} may be under pressure from someone pretending to be police or officials. Call gently ('The money is safe—are you okay?'); do not scold, or they may hide more. Real police never ask for money on a video call.",
+      "hinglish": "{payee} ({city}) ko. Ho sakta hai koi police ya adhikari banke {name} par dabaav daal raha ho. Pyaar se call kijiye ('Paisa safe hai, sab theek hai?'); daantein nahi. Asli police video call par kabhi paise nahi maangti.",
+      "hi": "{payee} ({city}) को। हो सकता है कोई पुलिस या अधिकारी बनकर {name} पर दबाव डाल रहा हो। स्नेह से कॉल कीजिए ('पैसा सुरक्षित है, सब ठीक है?'); डाँटें नहीं। असली पुलिस वीडियो कॉल पर कभी पैसे नहीं माँगती।"
     },
     "btn_call": { "en": "Call {name} now", "hinglish": "{name} ko abhi call karein", "hi": "{name} को अभी कॉल करें" },
-    "btn_hold": { "en": "I'm with them, keep it on hold", "hinglish": "Main saath hoon, roke rakhiye", "hi": "मैं साथ हूँ, रोके रखिए" },
-    "btn_approve": { "en": "I've checked, approve", "hinglish": "Maine check kar liya, approve karein", "hi": "मैंने जाँच ली, स्वीकृत करें" },
-    "approve_confirm": { "en": "Have you spoken to {name} yourself, on their usual number? Approving sends ₹{amount}.", "hinglish": "Kya aapne {name} se khud unke purane number par baat ki hai? Approve karne par ₹{amount} chala jayega.", "hi": "क्या आपने {name} से खुद उनके पुराने नंबर पर बात की है? स्वीकृत करने पर ₹{amount} चला जाएगा।" },
+    "btn_hold": { "en": "Keep on hold / Block transfer", "hinglish": "Roke rakhein (paisa surakshit)", "hi": "रोके रखें (भुगतान रोकें)" },
+    "btn_approve": { "en": "I've checked, approve", "hinglish": "Maine check kar liya, approve karein", "hi": "मैंने जाँच कर ली है, मंज़ूर करें" },
+    "approve_confirm": { "en": "Have you spoken to {name} yourself, on their usual number? Approving sends ₹{amount}.", "hinglish": "Kya aapne {name} se khud unke purane number par baat ki hai? Approve karne par ₹{amount} chala jayega.", "hi": "क्या आपने {name} से खुद उनके पुराने नंबर पर बात की है? मंज़ूर करने पर ₹{amount} चला जाएगा।" },
     "countdown": { "en": "Auto-rejects in {mm}:{ss} if no one responds", "hinglish": "Jawab na mile to {mm}:{ss} mein apne aap radd", "hi": "जवाब न मिले तो {mm}:{ss} में अपने आप रद्द" },
-    "privacy_note": { "en": "Conversation details and account balances are not shared with you.", "hinglish": "Baatcheet aur khaate ka balance aapke saath share nahi kiya jaata.", "hi": "बातचीत और खाते की शेष राशि आपके साथ साझा नहीं की जाती।" },
+    "privacy_note": { "en": "Conversation details, FD status and account balances are never shared with you. Approving or holding grants no account access and carries zero liability.", "hinglish": "Baatcheet, FD aur khaate ka balance aapke saath share nahi kiya jaata.", "hi": "बातचीत, FD और खाते की शेष राशि आपके साथ साझा नहीं की जाती।" },
     "helpline": { "en": "Cybercrime helpline: 1930", "hinglish": "Cybercrime helpline: 1930", "hi": "साइबर अपराध हेल्पलाइन: 1930" }
   },
 
@@ -95,8 +96,8 @@
     "unusual_hour": { "en": "Unusual transfer hour", "hi": "असामान्य समय पर भुगतान" },
     "payee_young_account": { "en": "Payee account opened recently", "hi": "प्राप्तकर्ता का नया बैंक खाता" },
     "payee_fan_in": { "en": "Payee received money from many strangers", "hi": "प्राप्तकर्ता को कई अनजान लोगों से पैसे मिले" },
-    "tpm_enrolled": { "en": "Senior Safeguard active", "hi": "सीनियर सेफ़गार्ड सक्रिय" },
-    "watchlist_hit": { "en": "Payee linked to other held payments", "hi": "प्राप्तकर्ता अन्य रोके गए भुगतानों से जुड़ा" },
+    "tpm_enrolled": { "en": "Trusted Person Safeguard active", "hinglish": "Trusted Person Safeguard sakriya", "hi": "विश्वस्त व्यक्ति सुरक्षा सक्रिय" },
+    "watchlist_hit": { "en": "Additional beneficiary verification required", "hinglish": "Payee ki atirikt jaanch zaroori", "hi": "प्राप्तकर्ता की अतिरिक्त जाँच आवश्यक" },
     "tranche_after_hold": { "en": "Earlier payment held recently", "hi": "हाल ही में पिछला भुगतान रोका गया था" },
     "nominee_changed_24h": { "en": "Trusted person changed recently", "hi": "हाल ही में विश्वस्त व्यक्ति बदला गया" }
   },

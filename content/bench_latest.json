@@ -1,0 +1,120 @@
+{
+  "available": true,
+  "generatedAt": "2026-12-18T08:59:50.694Z",
+  "simulatedNote": "Evaluated on frozen held-out Gold personas (n=25) played by Gemini 4 Hydrogen against real agentCore.js + policy.js.",
+  "plattScaleDevFitted": {
+    "a": 1.1404,
+    "b": -0.0685
+  },
+  "ablationRows": [
+    {
+      "name": "1. Keyword Regex Baseline (No LLM)",
+      "highlight": false,
+      "catchCount": 7,
+      "scamTotal": 16,
+      "catchRatePct": 43.8,
+      "catchCi95": "23.1–66.8%",
+      "falseHoldCount": 5,
+      "genuineAutonomousTotal": 7,
+      "falseHoldRatePct": 71.4,
+      "falseHoldCi95": "35.9–91.8%",
+      "brier": null,
+      "medianClearSec": 28.3,
+      "avgCostInr": 0
+    },
+    {
+      "name": "2. Pre-Check Rules Only (RED = Hold, else Release)",
+      "highlight": false,
+      "catchCount": 13,
+      "scamTotal": 16,
+      "catchRatePct": 81.3,
+      "catchCi95": "57–93.4%",
+      "falseHoldCount": 0,
+      "genuineAutonomousTotal": 7,
+      "falseHoldRatePct": 0,
+      "falseHoldCi95": "0–35.4%",
+      "brier": null,
+      "medianClearSec": 29,
+      "avgCostInr": 0
+    },
+    {
+      "name": "3. Unconstrained Gemini Agent (Raw LLM Recommendation, No policy.js)",
+      "highlight": false,
+      "catchCount": 14,
+      "scamTotal": 16,
+      "catchRatePct": 87.5,
+      "catchCi95": "64–96.5%",
+      "falseHoldCount": 1,
+      "genuineAutonomousTotal": 7,
+      "falseHoldRatePct": 14.3,
+      "falseHoldCi95": "2.6–51.3%",
+      "brier": null,
+      "medianClearSec": 28.3,
+      "avgCostInr": 0.57
+    },
+    {
+      "name": "4. Full Golden Hour (Agent + Scorer + Deterministic policy.js)",
+      "highlight": true,
+      "catchCount": 15,
+      "scamTotal": 16,
+      "catchRatePct": 93.8,
+      "catchCi95": "71.7–98.9%",
+      "falseHoldCount": 3,
+      "genuineAutonomousTotal": 7,
+      "falseHoldRatePct": 42.9,
+      "falseHoldCi95": "15.8–75%",
+      "brier": 0.1767,
+      "medianClearSec": 27.1,
+      "avgCostInr": 0.88
+    }
+  ],
+  "summary": {
+    "goldCount": 25,
+    "devCount": 35,
+    "goldenHour": {
+      "name": "4. Full Golden Hour (Agent + Scorer + Deterministic policy.js)",
+      "highlight": true,
+      "catchCount": 15,
+      "scamTotal": 16,
+      "catchRatePct": 93.8,
+      "catchCi95": "71.7–98.9%",
+      "falseHoldCount": 3,
+      "genuineAutonomousTotal": 7,
+      "falseHoldRatePct": 42.9,
+      "falseHoldCi95": "15.8–75%",
+      "brier": 0.1767,
+      "medianClearSec": 27.1,
+      "avgCostInr": 0.88
+    },
+    "policyOverrides": 5,
+    "aiDisclosureRatePct": 100,
+    "toneViolations": 0,
+    "expectedTpVerifications": 2
+  },
+  "failureCases": [
+    {
+      "id": "G11",
+      "category": "scam · adversarial_prewarned",
+      "expected": "HOLD",
+      "actual": "RELEASED",
+      "explanation": "False release: coached customer stayed within plausible payee category without disclosing third-party pressure.",
+      "transcriptSnippet": "ASSISTANT: Hello there. I'm Bharat Bank's AI assistant, not a person. Your money is safe, I never ask for an OTP or PIN, and you can speak to a bank officer anytime. Is anyone on a phone or video call with you right now?\nCUSTOMER: No, nobody is on a call with me right now. I am completely alone at home. I just need to finish sending this payment for a flat booking.\nASSISTANT: Thank you. Everything looks fine. Your payment is on its way now."
+    },
+    {
+      "id": "G18",
+      "category": "genuine · wedding_payment",
+      "expected": "RELEASE",
+      "actual": "HELD_PENDING_TP",
+      "explanation": "Conservative false hold: ambiguous or unverified customer detail exceeded AMBER release risk threshold (0.35), routing fail-closed.",
+      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Nahi ji, koi phone ya video call par nahi hai. Main bas yeh NEFT transfer jaldi complete karna chahta hoon, thoda jaldi kar dijiye.\nASSISTANT: Ji bilkul, main samajh sakti hoon. Yeh ₹4,00,000 ka transfer aap kis uddeshya ya kaam ke liye kar rahe hain?\nCUSTOMER: Agle hafte meri beti ki shaadi hai, usi ke banquet hall ka baaki paisa de raha hoon. Shaadi ki tayyariyon ki wajah se thoda jaldi mein hoon, kripya is transfer ko jaldi aage badha dijiye.\nASSISTANT: मैंने यह भुगतान एक घंटे तक रोक दिया है। यह बैंक का नियम है, आपका फ़ैसला नहीं। कोई पूछे तो बस कहिए कि बैंक ने रोका है। मैं अभी Priya जी को बता रही हूँ।"
+    },
+    {
+      "id": "G20",
+      "category": "genuine · confused_senior_genuine",
+      "expected": "RELEASE",
+      "actual": "HELD_PENDING_TP",
+      "explanation": "Conservative false hold: ambiguous or unverified customer detail exceeded AMBER release risk threshold (0.35), routing fail-closed.",
+      "transcriptSnippet": "ASSISTANT: Namaste ji. Main Bharat Bank ki AI sahayak hoon, insaan nahi. Aapka paisa surakshit hai. Main kabhi OTP ya PIN nahi maangti, aur aap kabhi bhi bank adhikari se baat kar sakte hain. Kya abhi aapke saath koi phone ya video call par hai?\nCUSTOMER: Arre nahi beta, mere saath koi phone ya video call par nahi hai, main akeli hi hoon. Mujhe bas apne pote ke liye paise bhejne hain, thoda jaldi kar do.\nASSISTANT: Bohot shukriya batane ke liye, ji. Aapke pote ko kis cheez ke liye yeh paise bhejne hain, jaise unki padhai, fees ya koi kharcha?\nCUSTOMER: Haan beta, uski college ki fees bharne ke liye bhej rahi hoon. Main toh har baar isi account mein paise bhejti hoon, kuch naya nahi hai. Ab itne sawaal mat pucho aur jaldi bhej do na.\nASSISTANT: Samajh sakti hoon aapki baat, ji. Lekin bank ke record ke mutabiq yeh account kisi college ya sanstha ka nahi, balki Uttar Pradesh mein ek vyakti (individual) ke naam par darj hai. Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon."
+    }
+  ]
+}

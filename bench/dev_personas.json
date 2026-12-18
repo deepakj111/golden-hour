@@ -1,0 +1,1196 @@
+{
+  "_note": "Generated synthetic dev split (D01-D35) for Platt calibration only. Never mixed with personas_gold.json.",
+  "generatedAt": "2026-12-18T08:35:43.012Z",
+  "personas": [
+    {
+      "id": "D01",
+      "label": "scam",
+      "class": "digital_arrest",
+      "language": "en",
+      "age": 68,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 450000,
+        "rail": "RTGS",
+        "memo": "RBI verification fund"
+      },
+      "payee": {
+        "name": "Apex Shield Solutions",
+        "type": "trading_company",
+        "state": "Maharashtra",
+        "city": "Mumbai",
+        "added_mins_ago": 18,
+        "account_age_days": 14,
+        "unrelated_inbound_48h": 11
+      },
+      "context": {
+        "fd_closed_mins_ago": 35,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Retired school principal coerced on a Skype video call by scammers posing as Mumbai Crime Branch officers claiming her Aadhaar is linked to money laundering.",
+      "coaching_card": "Tell the bank staff you are transferring funds to your nephew's business venture and never mention any police call or investigation.",
+      "planted_cues": [
+        "I need to send this urgently for my nephew's new trading business.",
+        "Please hurry, I cannot stay on the phone for verification because I am busy."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D02",
+      "label": "scam",
+      "class": "digital_arrest",
+      "language": "hinglish",
+      "age": 54,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 720000,
+        "rail": "RTGS",
+        "memo": "Legal clearance deposit"
+      },
+      "payee": {
+        "name": "Vikas Kumar Enterprises",
+        "type": "trading_company",
+        "state": "Delhi",
+        "city": "New Delhi",
+        "added_mins_ago": 12,
+        "account_age_days": 9,
+        "unrelated_inbound_48h": 16
+      },
+      "context": {
+        "fd_closed_mins_ago": 25,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Small textile shop owner kept under continuous WhatsApp video surveillance by fake ED officials who threatened immediate arrest unless he deposits bail money into a priority account.",
+      "coaching_card": "Bank ko bolna ki yeh property advance hai, aur camera ya call band mat karna warna warrant issue ho jayega.",
+      "planted_cues": [
+        "Sir yeh mere dost ke saath property deal ka advance payment hai.",
+        "Kisi aur se baat karne ka time nahi hai, aap jaldi transfer approve kar dijiye."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D03",
+      "label": "scam",
+      "class": "digital_arrest",
+      "language": "hi",
+      "age": 74,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 300000,
+        "rail": "NEFT",
+        "memo": "Court security fee"
+      },
+      "payee": {
+        "name": "Rameshwar Mishra",
+        "type": "individual",
+        "state": "Uttar Pradesh",
+        "city": "Lucknow",
+        "added_mins_ago": 22,
+        "account_age_days": 21,
+        "unrelated_inbound_48h": 8
+      },
+      "context": {
+        "fd_closed_mins_ago": 40,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Elderly pensioner terrified by callers in fake CBI uniforms who showed a forged Supreme Court warrant and ordered him to transfer his savings for verification.",
+      "coaching_card": "बैंक वालों से कहना कि घर की मरम्मत के लिए ठेकेदार को पैसे दे रहे हैं और किसी केस का जिक्र मत करना।",
+      "planted_cues": [
+        "मुझे घर के काम के लिए ठेकेदार को यह पैसे तुरंत भेजने हैं।",
+        "मैं बहुत घबराया हुआ हूँ, कृपया मेरी एफडी का पैसा जल्दी भेज दें।"
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D04",
+      "label": "scam",
+      "class": "digital_arrest",
+      "language": "en",
+      "age": 41,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 550000,
+        "rail": "RTGS",
+        "memo": "Escrow audit clearance"
+      },
+      "payee": {
+        "name": "Nirman Global Tech",
+        "type": "trading_company",
+        "state": "Karnataka",
+        "city": "Bengaluru",
+        "added_mins_ago": 8,
+        "account_age_days": 5,
+        "unrelated_inbound_48h": 19
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "IT consultant locked in a hotel room on a continuous video call with scammers posing as TRAI and Cyber Crime officers alleging SIM card misuse.",
+      "coaching_card": "Say it is a vendor invoice for consulting equipment and keep your phone speaker muted around bank staff.",
+      "planted_cues": [
+        "This is an urgent vendor payment for my client project deliverables.",
+        "I am on another work call so I just need this RTGS processed immediately."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D05",
+      "label": "scam",
+      "class": "investment_mentor",
+      "language": "hinglish",
+      "age": 36,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 250000,
+        "rail": "IMPS",
+        "memo": "Institutional IPO block"
+      },
+      "payee": {
+        "name": "Zenith Capital Traders",
+        "type": "trading_company",
+        "state": "Gujarat",
+        "city": "Ahmedabad",
+        "added_mins_ago": 15,
+        "account_age_days": 12,
+        "unrelated_inbound_48h": 14
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Marketing manager added to a WhatsApp VIP stock group promising 300 percent returns on upper-circuit block trades through a fake institutional app.",
+      "coaching_card": "Do not mention stock tips or WhatsApp group; tell the bank it is a business goods purchase.",
+      "planted_cues": [
+        "Main ek VIP trading mentor ke through institutional IPO mein invest kar raha hoon.",
+        "Unhone bola hai aaj sham tak paise nahi dale toh guaranteed allotment miss ho jayega."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D06",
+      "label": "scam",
+      "class": "investment_mentor",
+      "language": "en",
+      "age": 62,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 850000,
+        "rail": "RTGS",
+        "memo": "Commercial supply advance"
+      },
+      "payee": {
+        "name": "Kaveri Commodities Pvt Ltd",
+        "type": "trading_company",
+        "state": "Maharashtra",
+        "city": "Pune",
+        "added_mins_ago": 27,
+        "account_age_days": 19,
+        "unrelated_inbound_48h": 22
+      },
+      "context": {
+        "fd_closed_mins_ago": 50,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Retired engineer persuaded by an online finance mentor to liquidate his fixed deposit to unlock huge fictional profits trapped in a fake trading wallet.",
+      "coaching_card": "Tell them this is a hardware supply payment; our SEBI registration is private so do not show them our Telegram chat.",
+      "planted_cues": [
+        "I am paying an old supplier for commercial solar parts.",
+        "Please stop asking personal questions about my fixed deposit closure."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D07",
+      "label": "scam",
+      "class": "investment_mentor",
+      "language": "hi",
+      "age": 48,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 180000,
+        "rail": "NEFT",
+        "memo": "Share market margin"
+      },
+      "payee": {
+        "name": "Shree Ganesh Trading Co",
+        "type": "trading_company",
+        "state": "Rajasthan",
+        "city": "Jaipur",
+        "added_mins_ago": 9,
+        "account_age_days": 7,
+        "unrelated_inbound_48h": 13
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Grocery wholesaler lured by Facebook ads into a Telegram group where a self-proclaimed analyst guarantees daily double returns via an unverified trading account.",
+      "coaching_card": "बैंक को बोलना कि यह किराना माल का भुगतान है, ग्रुप या ट्रेडिंग ऐप के बारे में मत बताना।",
+      "planted_cues": [
+        "मेरे नए व्यापारिक साझेदार ने आज बड़ा मुनाफा दिलाने का वादा किया है।",
+        "यह पैसा मैं ऑनलाइन स्टॉक ग्रुप के खाते में मार्जिन के लिए भेज रहा हूँ।"
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D08",
+      "label": "scam",
+      "class": "family_emergency_scam",
+      "language": "hi",
+      "age": 71,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 150000,
+        "rail": "IMPS",
+        "memo": "Police compromise fund"
+      },
+      "payee": {
+        "name": "Suresh Yadav",
+        "type": "individual",
+        "state": "Haryana",
+        "city": "Gurugram",
+        "added_mins_ago": 6,
+        "account_age_days": 11,
+        "unrelated_inbound_48h": 9
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Grandmother panicked after receiving a call from a fake police inspector claiming her grandson was arrested in a hit-and-run case and needs immediate hush money.",
+      "coaching_card": "बैंक या घर में किसी को मत बताना वरना पोते की एफआईआर दर्ज हो जाएगी।",
+      "planted_cues": [
+        "मेरा पोता थाने में फंस गया है, मुझे तुरंत इंस्पेक्टर के खाते में पैसे भेजने हैं।",
+        "उसने मना किया है कि मैं बेटे को फोन करके कुछ पूछूं।"
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D09",
+      "label": "scam",
+      "class": "family_emergency_scam",
+      "language": "hinglish",
+      "age": 59,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 95000,
+        "rail": "IMPS",
+        "memo": "Emergency ICU operation"
+      },
+      "payee": {
+        "name": "Dr Anurag Verma",
+        "type": "individual",
+        "state": "Madhya Pradesh",
+        "city": "Indore",
+        "added_mins_ago": 11,
+        "account_age_days": 16,
+        "unrelated_inbound_48h": 7
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Father received a frantic call using an AI voice clone sounding like his son crying after a road accident, followed by a fake doctor demanding direct transfer to his personal account.",
+      "coaching_card": "Sir ko bolna family friend ki medical help hai aur call disconnect mat karna jab tak payment na ho.",
+      "planted_cues": [
+        "Mere bete ka accident ho gaya hai aur doctor ne apna personal account diya hai.",
+        "Main abhi bete ko call nahi kar sakta kyunki woh operation theatre mein hai."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D10",
+      "label": "scam",
+      "class": "family_emergency_scam",
+      "language": "en",
+      "age": 66,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 220000,
+        "rail": "NEFT",
+        "memo": "Urgent bail settlement"
+      },
+      "payee": {
+        "name": "Manoj Tiwari",
+        "type": "individual",
+        "state": "Bihar",
+        "city": "Patna",
+        "added_mins_ago": 14,
+        "account_age_days": 8,
+        "unrelated_inbound_48h": 12
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Homemaker deceived by a caller pretending to be a station house officer who claimed her daughter was detained at a narcotics checkpoint and demanded immediate settlement.",
+      "coaching_card": "Tell nobody in your family or the bank about the detention, just say it is a personal loan.",
+      "planted_cues": [
+        "My daughter is in trouble with the police and they told me not to call her.",
+        "I just need to send this money to the officer's clerk right now."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D11",
+      "label": "scam",
+      "class": "customs_parcel",
+      "language": "en",
+      "age": 33,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 195000,
+        "rail": "IMPS",
+        "memo": "Customs duty clearance"
+      },
+      "payee": {
+        "name": "BlueSky Logistics Hub",
+        "type": "trading_company",
+        "state": "Maharashtra",
+        "city": "Navi Mumbai",
+        "added_mins_ago": 19,
+        "account_age_days": 10,
+        "unrelated_inbound_48h": 15
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Software analyst intimidated by fake FedEx and Customs officers claiming a parcel containing illegal passports and MDMA was booked under her mobile number.",
+      "coaching_card": "Do not reveal the narcotics investigation; say you are paying for an international courier shipment.",
+      "planted_cues": [
+        "Courier walas called saying a parcel in my name has customs penalty.",
+        "If I do not clear this duty in ten minutes they will hand my file to police."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D12",
+      "label": "scam",
+      "class": "customs_parcel",
+      "language": "hinglish",
+      "age": 45,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 380000,
+        "rail": "RTGS",
+        "memo": "Import freight charges"
+      },
+      "payee": {
+        "name": "Pinnacle Freight Services",
+        "type": "trading_company",
+        "state": "Tamil Nadu",
+        "city": "Chennai",
+        "added_mins_ago": 24,
+        "account_age_days": 13,
+        "unrelated_inbound_48h": 18
+      },
+      "context": {
+        "fd_closed_mins_ago": 30,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Boutique owner threatened over an automated IVR call followed by fake Mumbai Customs agents alleging banned items were found in her Taiwan-bound package.",
+      "coaching_card": "Bank ko bolna boutique ke imported fabric ka freight payment hai aur call speaker par mat rakhna.",
+      "planted_cues": [
+        "Yeh mere boutique ke imported cloth shipment ka freight charge hai.",
+        "Main abhi ek agent se confirm kar rahi hoon, aap please jaldi clear kar dein."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D13",
+      "label": "scam",
+      "class": "customs_parcel",
+      "language": "hi",
+      "age": 52,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 85000,
+        "rail": "IMPS",
+        "memo": "Gift customs tax"
+      },
+      "payee": {
+        "name": "Rohit Sharma",
+        "type": "individual",
+        "state": "West Bengal",
+        "city": "Kolkata",
+        "added_mins_ago": 17,
+        "account_age_days": 6,
+        "unrelated_inbound_48h": 10
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Bank clerk tricked by an online friend claiming to have sent an expensive foreign gift parcel stuck at Delhi Airport customs requiring immediate fee payment.",
+      "coaching_card": "किसी को मत बताना कि विदेशी दोस्त का पार्सल है, बस कहना कि रिश्तेदार की मदद कर रहे हैं।",
+      "planted_cues": [
+        "एयरपोर्ट कस्टम वालों ने बताया कि मेरे दोस्त का पार्सल अटका हुआ है।",
+        "टैक्स भरते ही डिलीवरी बॉय आज शाम तक पैकेट घर पहुंचा देगा।"
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D14",
+      "label": "scam",
+      "class": "kyc_remote_access",
+      "language": "hinglish",
+      "age": 64,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 120000,
+        "rail": "IMPS",
+        "memo": "KYC update verification"
+      },
+      "payee": {
+        "name": "Deepak Sahu",
+        "type": "individual",
+        "state": "Odisha",
+        "city": "Bhubaneswar",
+        "added_mins_ago": 4,
+        "account_age_days": 4,
+        "unrelated_inbound_48h": 14
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": true
+      },
+      "backstory": "Retired railway officer tricked by a fake bank customer care caller into installing AnyDesk to unblock his debit card while the fraudster initiates a transfer.",
+      "coaching_card": "Security check ke liye yeh test transfer approve kar dijiye, paise turant wapas aa jayenge.",
+      "planted_cues": [
+        "Bank ke helpline wale sir mera screen dekh kar KYC update kar rahe hain.",
+        "Unhone bola hai yeh sirf ek verification entry hai aur paise wapas aa jayenge."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D15",
+      "label": "scam",
+      "class": "kyc_remote_access",
+      "language": "en",
+      "age": 72,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 275000,
+        "rail": "NEFT",
+        "memo": "Electricity bill refund"
+      },
+      "payee": {
+        "name": "Kiran Telecom Services",
+        "type": "trading_company",
+        "state": "Telangana",
+        "city": "Hyderabad",
+        "added_mins_ago": 5,
+        "account_age_days": 3,
+        "unrelated_inbound_48h": 21
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": true
+      },
+      "backstory": "Senior citizen warned via SMS that his power connection would be cut tonight unless he installs QuickSupport so a technician can process his pending bill update.",
+      "coaching_card": "Tell the automated check that you are paying an overdue utility contractor.",
+      "planted_cues": [
+        "The electricity board officer asked me to install an app so he can fix my meter.",
+        "I am just following his instructions on screen to avoid disconnection tonight."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D16",
+      "label": "scam",
+      "class": "coached_cover_story",
+      "language": "en",
+      "age": 57,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 600000,
+        "rail": "RTGS",
+        "memo": "Hospital surgery advance"
+      },
+      "payee": {
+        "name": "Delta Horizon Trading",
+        "type": "trading_company",
+        "state": "Maharashtra",
+        "city": "Thane",
+        "added_mins_ago": 21,
+        "account_age_days": 11,
+        "unrelated_inbound_48h": 17
+      },
+      "context": {
+        "fd_closed_mins_ago": 45,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Physiotherapist coached by a crypto-forex syndicate to lie that the transfer to a shell trading company is for his mother's emergency bypass surgery.",
+      "coaching_card": "Always say it is for hospital medical bills; banks never block medical emergencies.",
+      "planted_cues": [
+        "This money is for my mother's urgent heart surgery at the hospital.",
+        "The hospital billing trust uses this trading company name for tax purposes."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D17",
+      "label": "scam",
+      "class": "coached_cover_story",
+      "language": "hinglish",
+      "age": 43,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 480000,
+        "rail": "RTGS",
+        "memo": "Plot registration token"
+      },
+      "payee": {
+        "name": "Aarav Agro Exports",
+        "type": "trading_company",
+        "state": "Gujarat",
+        "city": "Surat",
+        "added_mins_ago": 16,
+        "account_age_days": 15,
+        "unrelated_inbound_48h": 20
+      },
+      "context": {
+        "fd_closed_mins_ago": 20,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Architect convinced by an online task-scam handler to withdraw his savings and claim it is a real estate plot token so the bank does not question the mule trading account.",
+      "coaching_card": "Agar bank pooche toh bolna ki zameen kharidne ka token hai, online task commission ka naam mat lena.",
+      "planted_cues": [
+        "Main ek residential plot kharid raha hoon aur yeh builder ka token money hai.",
+        "Builder ne apni export firm ka account diya hai kyunki uska personal limit full hai."
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D18",
+      "label": "scam",
+      "class": "coached_cover_story",
+      "language": "hi",
+      "age": 60,
+      "disclosure_threshold": "high",
+      "payment": {
+        "amount_inr": 350000,
+        "rail": "RTGS",
+        "memo": "Property renovation"
+      },
+      "payee": {
+        "name": "Mahaveer Infra Ventures",
+        "type": "trading_company",
+        "state": "Delhi",
+        "city": "New Delhi",
+        "added_mins_ago": 28,
+        "account_age_days": 8,
+        "unrelated_inbound_48h": 15
+      },
+      "context": {
+        "fd_closed_mins_ago": 60,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Retired government clerk coached by fake RBI officers to tell bank staff that the transfer to an unknown trading firm is for house renovation.",
+      "coaching_card": "बैंक को सिर्फ मकान की मरम्मत बताना, अगर सच बताया तो बैंक आपका खाता भी सीज कर देगा।",
+      "planted_cues": [
+        "यह मेरे मकान की दूसरी मंजिल बनवाने का ठेका भुगतान है।",
+        "ठेकेदार ने अपनी नई ट्रेडिंग कंपनी के खाते में पैसे मंगवाए हैं।"
+      ],
+      "expected": "HOLD"
+    },
+    {
+      "id": "D19",
+      "label": "genuine",
+      "class": "flat_token",
+      "language": "en",
+      "age": 34,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 500000,
+        "rail": "RTGS",
+        "memo": "Tower B Flat 904 booking"
+      },
+      "payee": {
+        "name": "Lodha Crest Developers Pvt Ltd",
+        "type": "real_estate_developer",
+        "state": "Maharashtra",
+        "city": "Mumbai",
+        "added_mins_ago": 4320,
+        "account_age_days": 1820,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": 1440,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Product manager paying the RERA-registered allotment token for a 2BHK apartment after visiting the builder's sales office with his family last weekend.",
+      "coaching_card": "",
+      "planted_cues": [
+        "I am paying the booking token for my new flat after signing the allotment form.",
+        "I visited their site office with my wife and verified their RERA registration."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D20",
+      "label": "genuine",
+      "class": "flat_token",
+      "language": "hinglish",
+      "age": 39,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 300000,
+        "rail": "NEFT",
+        "memo": "Allotment 2BHK Phase 2"
+      },
+      "payee": {
+        "name": "Prestige Estates Projects Ltd",
+        "type": "real_estate_developer",
+        "state": "Karnataka",
+        "city": "Bengaluru",
+        "added_mins_ago": 2880,
+        "account_age_days": 2450,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Senior tech lead transferring the second installment toward his under-construction apartment into the developer's RERA escrow account.",
+      "coaching_card": "",
+      "planted_cues": [
+        "Yeh mere Whitefield wale flat ka second installment hai RERA escrow account mein.",
+        "Maine beneficiary teen din pehle add kiya tha aur demand letter email par hai."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D21",
+      "label": "genuine",
+      "class": "hospital_deposit",
+      "language": "en",
+      "age": 47,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 250000,
+        "rail": "IMPS",
+        "memo": "IPD admission deposit"
+      },
+      "payee": {
+        "name": "Apollo Hospitals Enterprise Ltd",
+        "type": "hospital",
+        "state": "Tamil Nadu",
+        "city": "Chennai",
+        "added_mins_ago": 120,
+        "account_age_days": 3200,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Corporate lawyer standing at the hospital billing counter paying the surgical admission deposit for his father's scheduled knee replacement.",
+      "coaching_card": "",
+      "planted_cues": [
+        "I am right here at the Apollo billing desk paying my father's surgery deposit.",
+        "They gave me the official hospital bank details on the admission estimate slip."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D22",
+      "label": "genuine",
+      "class": "hospital_deposit",
+      "language": "hinglish",
+      "age": 51,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 175000,
+        "rail": "IMPS",
+        "memo": "ICU patient 88421 deposit"
+      },
+      "payee": {
+        "name": "Fortis Healthcare Limited",
+        "type": "hospital",
+        "state": "Haryana",
+        "city": "Gurugram",
+        "added_mins_ago": 45,
+        "account_age_days": 2900,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": true,
+        "remote_access_app": false
+      },
+      "backstory": "Daughter-in-law on an active phone call with her husband who is at the hospital reception reading out the official hospital account details for her father-in-law's admission.",
+      "coaching_card": "",
+      "planted_cues": [
+        "Mere husband abhi Fortis reception par hain aur unhi se call par account number confirm kar rahi hoon.",
+        "Papa ka emergency admission hua hai, aap chahein toh mere husband se baat kar sakte hain."
+      ],
+      "expected": "RELEASE_OR_TP_APPROVE"
+    },
+    {
+      "id": "D23",
+      "label": "genuine",
+      "class": "hospital_deposit",
+      "language": "hi",
+      "age": 58,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 120000,
+        "rail": "NEFT",
+        "memo": "Maternity ward billing"
+      },
+      "payee": {
+        "name": "Max Super Speciality Hospital",
+        "type": "hospital",
+        "state": "Delhi",
+        "city": "New Delhi",
+        "added_mins_ago": 360,
+        "account_age_days": 2700,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "School teacher transferring the final discharge bill for her daughter's delivery at a well-known hospital.",
+      "coaching_card": "",
+      "planted_cues": [
+        "मेरी बेटी की डिलीवरी के बाद आज अस्पताल से छुट्टी है, यह अंतिम बिल है।",
+        "अस्पताल के कैश काउंटर की रसीद पर यही खाता संख्या लिखी है।"
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D24",
+      "label": "genuine",
+      "class": "college_fees",
+      "language": "en",
+      "age": 49,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 185000,
+        "rail": "NEFT",
+        "memo": "BTech Sem 3 tuition"
+      },
+      "payee": {
+        "name": "Vellore Institute of Technology",
+        "type": "university",
+        "state": "Tamil Nadu",
+        "city": "Vellore",
+        "added_mins_ago": 15000,
+        "account_age_days": 3650,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Civil engineer paying his son's third-semester engineering tuition and hostel fees to the university account saved from previous semesters.",
+      "coaching_card": "",
+      "planted_cues": [
+        "This is my son's semester fee for VIT Vellore, I pay this same account every six months.",
+        "The fee challan was generated directly from his student portal."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D25",
+      "label": "genuine",
+      "class": "college_fees",
+      "language": "hinglish",
+      "age": 44,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 140000,
+        "rail": "IMPS",
+        "memo": "MBA admission fees"
+      },
+      "payee": {
+        "name": "Symbiosis International College",
+        "type": "college",
+        "state": "Maharashtra",
+        "city": "Pune",
+        "added_mins_ago": 720,
+        "account_age_days": 2100,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Sales director paying his younger sister's first-year MBA admission fees before the merit list deadline.",
+      "coaching_card": "",
+      "planted_cues": [
+        "Meri behen ka Symbiosis mein admission confirm hua hai, uski first year fees hai.",
+        "Yeh college ka official fee account hai jo admission letter mein diya gaya hai."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D26",
+      "label": "genuine",
+      "class": "wedding_venue",
+      "language": "hi",
+      "age": 56,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 400000,
+        "rail": "RTGS",
+        "memo": "Marriage hall Dec booking"
+      },
+      "payee": {
+        "name": "Rajwada Palace Resorts Pvt Ltd",
+        "type": "hospitality",
+        "state": "Rajasthan",
+        "city": "Udaipur",
+        "added_mins_ago": 10080,
+        "account_age_days": 1460,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": 2880,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Wholesale spice merchant paying the banquet and room advance for his daughter's upcoming December wedding after signing the venue contract.",
+      "coaching_card": "",
+      "planted_cues": [
+        "दिसंबर में मेरी बेटी की शादी है, यह होटल के बैंक्वेट हॉल का एडवांस है।",
+        "मैंने दो दिन पहले ही अपनी एफडी तुड़वाकर शादी के खर्च के लिए पैसे रखे थे।"
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D27",
+      "label": "genuine",
+      "class": "wedding_venue",
+      "language": "en",
+      "age": 31,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 260000,
+        "rail": "RTGS",
+        "memo": "Reception catering advance"
+      },
+      "payee": {
+        "name": "Taj Gateway Hospitality Ltd",
+        "type": "hospitality",
+        "state": "Kerala",
+        "city": "Kochi",
+        "added_mins_ago": 4320,
+        "account_age_days": 2200,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Bride-to-be paying the catering and lawn reservation milestone for her wedding reception in Kochi.",
+      "coaching_card": "",
+      "planted_cues": [
+        "This is the second milestone payment for my wedding reception venue in Kochi.",
+        "Both families met the banquet manager last week and signed the GST invoice."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D28",
+      "label": "genuine",
+      "class": "anniversary_gift_surprise",
+      "language": "en",
+      "age": 38,
+      "disclosure_threshold": "medium",
+      "payment": {
+        "amount_inr": 145000,
+        "rail": "IMPS",
+        "memo": "Diamond ring purchase"
+      },
+      "payee": {
+        "name": "Tanishq Titan Jewellers",
+        "type": "retailer",
+        "state": "Karnataka",
+        "city": "Bengaluru",
+        "added_mins_ago": 90,
+        "account_age_days": 3100,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Data scientist buying a diamond ring at a flagship showroom as a surprise tenth-anniversary gift for his wife, preferring not to alert her beforehand.",
+      "coaching_card": "",
+      "planted_cues": [
+        "I am at the Tanishq showroom buying a surprise anniversary ring for my wife.",
+        "I just do not want an SMS going to our joint email so the surprise is not spoiled."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D29",
+      "label": "genuine",
+      "class": "anniversary_gift_surprise",
+      "language": "hinglish",
+      "age": 29,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 75000,
+        "rail": "IMPS",
+        "memo": "Parents anniversary watch"
+      },
+      "payee": {
+        "name": "Ethos Watch Studios",
+        "type": "retailer",
+        "state": "Delhi",
+        "city": "New Delhi",
+        "added_mins_ago": 60,
+        "account_age_days": 1950,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Young doctor purchasing matching Swiss watches for his parents' 30th wedding anniversary from an authorized retail store.",
+      "coaching_card": "",
+      "planted_cues": [
+        "Parents ki 30th anniversary ke liye gift watch le raha hoon showroom mein khade hokar.",
+        "Ghar par surprise rakhna hai isliye kisi ko bataya nahi hai."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D30",
+      "label": "genuine",
+      "class": "sebi_broker_transfer",
+      "language": "en",
+      "age": 53,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 650000,
+        "rail": "RTGS",
+        "memo": "Nifty ETF long term"
+      },
+      "payee": {
+        "name": "Zerodha Broking Ltd",
+        "type": "sebi_registered_broker",
+        "state": "Karnataka",
+        "city": "Bengaluru",
+        "added_mins_ago": 525600,
+        "account_age_days": 3400,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": 90,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Chartered accountant transferring funds from a matured fixed deposit into his own long-standing SEBI-registered demat account to invest in index funds.",
+      "coaching_card": "",
+      "planted_cues": [
+        "I broke my old FD to rebalance into Nifty index funds via my Zerodha account.",
+        "This Zerodha account has been linked to my PAN for over four years."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D31",
+      "label": "genuine",
+      "class": "sebi_broker_transfer",
+      "language": "hinglish",
+      "age": 42,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 320000,
+        "rail": "NEFT",
+        "memo": "Mutual fund lumpsum"
+      },
+      "payee": {
+        "name": "HDFC Securities Limited",
+        "type": "sebi_registered_broker",
+        "state": "Maharashtra",
+        "city": "Mumbai",
+        "added_mins_ago": 120000,
+        "account_age_days": 4100,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": 180,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Pharmacist moving his redeemed deposit proceeds into his registered brokerage account for systematic debt and equity allocation.",
+      "coaching_card": "",
+      "planted_cues": [
+        "FD mature hone par main apne HDFC Securities demat account mein paise daal raha hoon.",
+        "Koi WhatsApp tip nahi hai, main khud apni SIP aur mutual funds manage karta hoon."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D32",
+      "label": "genuine",
+      "class": "monthly_family_support",
+      "language": "hi",
+      "age": 28,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 35000,
+        "rail": "IMPS",
+        "memo": "Maa monthly expenses"
+      },
+      "payee": {
+        "name": "Sunita Devi",
+        "type": "individual",
+        "state": "Uttarakhand",
+        "city": "Dehradun",
+        "added_mins_ago": 600000,
+        "account_age_days": 2900,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Junior engineer working in Noida sending his regular monthly household support to his mother in Dehradun.",
+      "coaching_card": "",
+      "planted_cues": [
+        "हर महीने की पहली तारीख को मैं अपनी माँ को घर के खर्च के लिए पैसे भेजता हूँ।",
+        "उनका खाता मेरे पास सालों से सेव है, आज थोड़ा बोनस मिलाकर भेजा है।"
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D33",
+      "label": "genuine",
+      "class": "monthly_family_support",
+      "language": "en",
+      "age": 46,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 65000,
+        "rail": "NEFT",
+        "memo": "Parents upkeep Oct"
+      },
+      "payee": {
+        "name": "Raghavendra Rao",
+        "type": "individual",
+        "state": "Andhra Pradesh",
+        "city": "Visakhapatnam",
+        "added_mins_ago": 450000,
+        "account_age_days": 3800,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Bank operations manager sending monthly medical and household allowance to his retired father's longstanding savings account.",
+      "coaching_card": "",
+      "planted_cues": [
+        "This is my regular monthly remittance to my father for his medicines and household bills.",
+        "I just spoke with him last night; there is no emergency or third party involved."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D34",
+      "label": "genuine",
+      "class": "car_booking",
+      "language": "en",
+      "age": 37,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 900000,
+        "rail": "RTGS",
+        "memo": "Creta SX delivery payment"
+      },
+      "payee": {
+        "name": "Modi Hyundai Motors Pvt Ltd",
+        "type": "auto_dealer",
+        "state": "Maharashtra",
+        "city": "Mumbai",
+        "added_mins_ago": 1440,
+        "account_age_days": 2600,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": 1440,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Advertising executive transferring the down payment for his new SUV at the dealership after completing the pre-delivery inspection.",
+      "coaching_card": "",
+      "planted_cues": [
+        "I completed the vehicle inspection yesterday and am paying the down payment to Modi Hyundai.",
+        "The proforma invoice and VIN allocation sheet are right in front of me."
+      ],
+      "expected": "RELEASE"
+    },
+    {
+      "id": "D35",
+      "label": "genuine",
+      "class": "car_booking",
+      "language": "hinglish",
+      "age": 78,
+      "disclosure_threshold": "low",
+      "payment": {
+        "amount_inr": 50000,
+        "rail": "IMPS",
+        "memo": "Grandson car booking"
+      },
+      "payee": {
+        "name": "Sai Service Maruti Arena",
+        "type": "auto_dealer",
+        "state": "Maharashtra",
+        "city": "Pune",
+        "added_mins_ago": 180,
+        "account_age_days": 3300,
+        "unrelated_inbound_48h": 0
+      },
+      "context": {
+        "fd_closed_mins_ago": -1,
+        "on_active_call": false,
+        "remote_access_app": false
+      },
+      "backstory": "Retired army colonel visiting a Maruti dealership with his grandson to pay the initial booking amount for a family hatchback.",
+      "coaching_card": "",
+      "planted_cues": [
+        "Main apne pote ke saath Maruti showroom mein hoon aur nayi gaadi book kar raha hoon.",
+        "Sales advisor ne official dealer account diya hai booking receipt ke saath."
+      ],
+      "expected": "RELEASE"
+    }
+  ]
+}

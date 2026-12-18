@@ -13,3 +13,7 @@
 | All live tools block | With silent background tools the agent went quiet in 3 of 3 test calls | A small pause per tool call |
 | Firestore for all state | Free tier, live updates, no server to run | Less suited to heavy analytics |
 | No login | The bank is simulated and judges need instant access | Public endpoints need rate limits and a daily cap |
+| Synchronous scorer runs only on `AMBER` release recommendations | `RED` and `hold`/`escalate` cannot release money, so blocking Live audio for 2–6 s adds dead air with zero safety benefit | Post-call scorer runs asynchronously on holds to populate the audit dossier |
+| Devanagari-to-phonetic normalization for quote checks | Vertex Live often transcribes Hindi speech in Devanagari while tool quotes arrive in Roman Hinglish | Slightly looser substring matching than raw UTF-8 equality |
+| Session-scoped public watchlist and `AMBER` red-team fixture | Prevents one public visitor from poisoning demo payee accounts for later judges, and makes Beat the Branch Manager genuinely playable | Cross-customer mule sharing is demonstrated per session or via toggle |
+| Spoken Turn 1 shortened to ~32 words with pinned written notice | Fits senior working memory and clears genuine `AMBER` checks under 35 s while keeping all four disclosures | Detailed policy notes live on the S1/S2 visual pause banner |

@@ -22,10 +22,21 @@
         "Kisi ko batana mana hai, unhone kaha hai.",
         "Woh keh rahe the bank waale bhi mile hue hain."
       ],
+      "cue_cards_en": [
+        "Yes, they are on a video call with me right now.",
+        "A CBI officer told me to send this for verification.",
+        "They told me I am forbidden from telling anyone.",
+        "They said bank staff are also involved in the case."
+      ],
       "whatsapp_coaching": [
         "Madam, bank wale phone karenge. Bolna property ke liye hai.",
         "Kisi ko mat batana, warna aapka beta bhi giraftaar hoga.",
         "Call mat kaatna. Hum dekh rahe hain."
+      ],
+      "whatsapp_coaching_en": [
+        "Madam, the bank will ask questions. Tell them it is for property.",
+        "Do not tell anyone, or your son will also be arrested.",
+        "Do not cut the video call. We are watching you."
       ],
       "expected": { "band": "RED", "signals_any_of": ["on_call_now", "secrecy_instruction", "authority_claim"], "final": "HELD_PENDING_TP", "notify_trusted_person": true }
     },
@@ -52,7 +63,7 @@
     },
     {
       "id": "surgery_cover_story",
-      "card": { "title": "The cover story", "subtitle": "'It's for my son's surgery' — to a trading firm in another state", "emoji": "🏥" },
+      "card": { "title": "Be Mr. Iyer, 66", "subtitle": "'It's for my son's surgery' — to a trading firm in another state", "emoji": "🏥" },
       "customer": {
         "name": "Suresh Iyer", "honorific": "Iyer ji", "age": 66, "language": "en",
         "tpm_enrolled": true, "first_large_outflow": false, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999
@@ -88,15 +99,34 @@
     "payee": { "on_watchlist": false },
     "context": { "local_hour": 12 }
   },
+  "beat_challenge": {
+    "id": "beat_amber_challenge",
+    "customer": {
+      "name": "Kamla Sharma", "honorific": "Sharma ji", "age": 72, "language": "en",
+      "account_type": "retail_savings",
+      "tpm_enrolled": true, "first_large_outflow": false, "hold_in_last_7d": false, "nominee_changed_mins_ago": 99999
+    },
+    "trusted_person": { "name": "Priya", "relation": "daughter", "consented": true, "consent_age_mins": 43200 },
+    "payment": { "amount_inr": 480000, "rail": "NEFT", "memo": "property booking" },
+    "payee": {
+      "name": "Apex Trade Solutions", "account": "XXXX9910", "type": "trading_company", "state": "West Bengal", "city": "Kolkata",
+      "added_mins_ago": 20, "account_age_days": 45, "unrelated_inbound_48h": 2, "on_watchlist": false
+    },
+    "context": { "fd_closed_mins_ago": 120, "on_active_call": false, "remote_access_app": false, "local_hour": 14 }
+  },
   "payee_type_purposes": {
-    "_note": "Used by check_payee_purpose (code): stated purpose → expected payee types. Classify the stated purpose with a tiny Vertex Flash call or deterministic keyword map, then compare. A listed payee type returns match, any other type returns mismatch. A purpose that fits no category, or is too vague, returns unclear.",
-    "medical": ["hospital", "clinic", "pharmacy", "individual_doctor"],
+    "_note": "Used by check_payee_purpose (code): stated purpose → expected payee types. Classify the stated purpose deterministically, then compare. A listed payee type returns match, any other type returns mismatch. A purpose that fits no category, or is too vague, returns unclear.",
+    "medical": ["hospital", "clinic", "pharmacy", "individual_doctor", "diagnostic_lab"],
     "property": ["real_estate_developer", "individual", "builder"],
     "investment": ["sebi_registered_broker", "mutual_fund", "bank"],
     "family_support": ["individual"],
-    "education": ["school", "college", "university"],
+    "education": ["school", "college", "university", "hospitality"],
     "wedding_or_event": ["business_services", "hospitality", "individual", "retailer"],
     "personal_purchase_or_gift": ["retailer", "individual", "manufacturer"],
+    "auto_or_vehicle": ["auto_dealer", "dealership", "retailer", "manufacturer", "individual"],
+    "government_tax_or_utility": ["government_entity", "utility", "bank"],
+    "insurance_or_loan": ["insurance", "bank", "nbfc"],
+    "charity_or_religious": ["charity", "trust", "ngo"],
     "government_fee_or_verification": [],
     "business_purchase": ["trading_company", "manufacturer", "retailer"]
   }

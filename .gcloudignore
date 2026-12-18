@@ -1,0 +1,16 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+node_modules/
+local/
+review/
+.agents/
+.claude/
+test/
+bench/
+*.pdf
+*.docx
+*:Zone.Identifier
+*.log

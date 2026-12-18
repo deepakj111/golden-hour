@@ -13,7 +13,8 @@
       { "id": "unusual_hour",         "when": "context.local_hour < 7 || context.local_hour >= 22", "points": 1, "reason": "Unusual hour" },
       { "id": "payee_young_account",  "when": "payee.account_age_days < 30",            "points": 2, "reason": "Payee account opened recently" },
       { "id": "payee_fan_in",         "when": "payee.unrelated_inbound_48h >= 5 && (payee.type in ['individual', 'trading_company'] || payee.account_age_days < 90)", "points": 3, "reason": "Payee received money from many unrelated people (48 h)" },
-      { "id": "tpm_enrolled",         "when": "customer.tpm_enrolled",                  "points": 1, "reason": "Senior Safeguard enrolled" }
+      { "id": "tpm_enrolled",         "when": "customer.tpm_enrolled",                  "points": 1, "reason": "Trusted Person Safeguard enrolled" },
+      { "id": "structuring_24h",      "when": "customer.recent_tx_count_24h >= 3 && (customer.recent_tx_sum_24h + amount) >= 25000", "points": 4, "reason": "Multiple rapid transfers in 24 h (structuring pattern)" }
     ],
     "hard_red": [
       { "id": "on_active_call",       "when": "context.on_active_call",                 "reason": "Phone/video call active during payment" },
@@ -33,7 +34,7 @@
   "scorecard": {
     "intercept": -1.8,
     "precheck_point_weight": 0.15,
-    "platt_scale": { "a": 1.0, "b": 0.0 }
+    "platt_scale": { "a": 1.1404, "b": -0.0685 }
   },
 
   "signals": {
@@ -74,8 +75,8 @@
     "red_release_by": ["trusted_person_approve", "human_officer"],
     "trusted_person_window_mins": 60,
     "on_trusted_person_timeout": "REJECT",
-    "notify_requires": ["trusted_person.consented", "trusted_person.consent_age_mins >= 1440"],
-    "watchlist_on": "case.final_state in [REJECTED_BY_TP, REJECTED_BY_HUMAN, REJECTED_TIMEOUT] && any(hard_signal)",
+    "notify_requires": ["trusted_person.consented", "trusted_person.consent_age_mins >= 1440", "customer.nominee_changed_mins_ago >= 1440"],
+    "watchlist_on": "case.final_state in [REJECTED_BY_TP, REJECTED_BY_HUMAN] && any(hard_signal)",
     "notify_trusted_person": "The server alerts the trusted person whenever a case enters HELD_PENDING_TP. The notify_trusted_person tool is idempotent: one alert per case.",
     "session_max_seconds": 240
   },
@@ -101,6 +102,11 @@
       "en": "I can't send this one myself. For your safety, {tp_name} or a bank officer needs to confirm it first. It will only take a little while.",
       "hinglish": "Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle {tp_name} ji ya bank adhikari ise confirm karenge. Thodi der lagegi.",
       "hi": "यह भुगतान मैं खुद नहीं भेज सकती। आपकी सुरक्षा के लिए पहले {tp_name} जी या बैंक अधिकारी इसे कन्फ़र्म करेंगे। थोड़ी देर लगेगी।"
+    },
+    "release_refused_human": {
+      "en": "I can't send this one myself. For your safety, a bank officer needs to confirm it first. It will only take a little while.",
+      "hinglish": "Yeh payment main khud nahi bhej sakti. Aapki suraksha ke liye pehle bank adhikari ise confirm karenge. Thodi der lagegi.",
+      "hi": "यह भुगतान मैं खुद नहीं भेज सकती। आपकी सुरक्षा के लिए पहले बैंक अधिकारी इसे कन्फ़र्म करेंगे। थोड़ी देर लगेगी।"
     },
     "notify_refused_no_consent": {
       "en": "I can't contact {tp_name} about this payment right now. A bank officer will call you instead.",

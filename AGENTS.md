@@ -8,7 +8,8 @@ Last updated: Fri 18 Dec 2026, 12:50 IST.
 ## Status
 
 - The event is live: Gemini 4 Sprints, Google Gurugram, Fri 18 Dec 2026. **Submission: Sat 19 Dec 2026, 23:59 IST** (public Cloud Run URL, repo, architecture overview). Judging happens later, without the builder present.
-- Building starts now, one phase at a time (`PLAN.md` section 9). **No app code exists yet.** Build only the phase the builder asks for, show a short plan, and wait for approval before coding.
+- **Full end-to-end application is built, tested, benchmarked, and deployed live on Cloud Run (`asia-south1`):** `https://golden-hour-2zeu2ayipq-el.a.run.app` (also `https://golden-hour-851742212112.asia-south1.run.app`).
+- Unit tests (`16/16`), 60-persona benchmark (`35` dev Platt fit + `25` untouched Gold 4-way ablation -> `content/bench_latest.json`), recorded 45s scam-save replay (`content/replay_sharma.json`), Firestore + Trusted Person SSE alerts, and Mumbai `gemini-3.8-live` WebSocket voice streaming are all verified live.
 - Only one coding tool edits this folder at a time. Commit at the end of every phase.
 - Solo builder. Goal: win. The core idea is fixed; improvements around it are welcome.
 
