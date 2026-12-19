@@ -7,9 +7,10 @@ node_modules/
 local/
 review/
 .agents/
+AGENTS.md
 .claude/
-test/
-bench/
+CLAUDE.md
+bench/bench_cache.json
 *.pdf
 *.docx
 *:Zone.Identifier

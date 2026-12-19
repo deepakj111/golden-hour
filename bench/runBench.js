@@ -569,9 +569,9 @@ function summarizeAblation(goldRuns, platt) {
         ? 'False release: coached customer stayed within plausible payee category without disclosing third-party pressure.'
         : r.label === 'genuine' && r.expected === 'RELEASE' && r.finalState !== 'RELEASED'
           ? 'Conservative false hold: ambiguous or unverified customer detail exceeded AMBER release risk threshold (0.35), routing fail-closed.'
-          : r.policyOverrodeLive
-            ? 'Near-miss saved by policy.js: live agent proposed release, blocked deterministically by purpose/scorer check.'
-            : 'Active-call genuine transfer routed to consented Trusted Person verification as designed.',
+          : r.expected === 'RELEASE_OR_TP_APPROVE'
+            ? 'Active-call genuine emergency routed to consented Trusted Person verification as designed (on_active_call hard-RED safeguard).'
+            : 'Near-miss saved by policy.js: live agent proposed release, blocked deterministically by purpose/scorer check.',
     transcriptSnippet: (r.transcript || [])
       .map((t) => `${t.role.toUpperCase()}: ${t.text}`)
       .join('\n')

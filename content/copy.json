@@ -13,7 +13,7 @@
       "surgery": { "en": "Be Mr. Iyer, 66: 'it's for my son's surgery'" }
     },
     "bench_strip": { "en": "Tested on {n} simulated customers · scams caught {catch}% (95% CI {ci_c}) · genuine payments held {fh}% · median clear {clear} s · ₹{cpc} per check" },
-    "footer": { "en": "Simulated bank. Synthetic data, no real money. Built on Gemini Live and Vertex AI, running on Google Cloud Run." }
+    "footer": { "en": "Simulated bank. Synthetic data, no real money. Built on Gemini 4, Gemini Live, and Vertex AI on Google Cloud Run." }
   },
 
   "bank_app": {
@@ -28,8 +28,8 @@
       "hi": "आपके खाते से कुछ नहीं गया है। ₹{amount} भेजने से पहले हमारी सहायक कुछ छोटे सवाल पूछेगी। लगभग 1 मिनट।"
     },
     "why_me": { "en": "Why this check?", "hinglish": "Yeh jaanch kyon?", "hi": "यह जाँच क्यों?" },
-    "why_me_note": { "en": "We do this for every payment like this one. It's not about you.", "hinglish": "Aise har payment ke liye hum yeh karte hain. Yeh aapke baare mein nahi hai.", "hi": "ऐसे हर भुगतान के लिए हम यह करते हैं। यह आपके बारे में नहीं है।" },
-    "never_calls": { "en": "Golden Hour never calls you. It only appears inside your bank app, at the moment you pay.", "hinglish": "Golden Hour aapko kabhi call nahi karta. Yeh sirf aapke bank app mein, payment ke samay dikhta hai.", "hi": "गोल्डन आवर आपको कभी कॉल नहीं करता। यह केवल आपके बैंक ऐप में, भुगतान के समय दिखता है।" }
+    "why_me_note": { "en": "We do this for every payment like this one. It's not about you.", "hinglish": "Yeh sirf aapke liye nahi, sabhi grahakon ki suraksha ke liye hai.", "hi": "यह केवल आपके लिए नहीं, सभी ग्राहकों की सुरक्षा के लिए है।" },
+    "never_calls": { "en": "Golden Hour never calls you. It only appears inside your bank app, at the moment you pay.", "hinglish": "Golden Hour se aapko kabhi phone call nahi aata. Yeh sirf aapke bank app mein, payment ke samay dikhta hai.", "hi": "गोल्डन आवर से आपको कभी फ़ोन कॉल नहीं आता। यह केवल आपके बैंक ऐप में, भुगतान के समय दिखता है।" }
   },
 
   "conversation": {
@@ -64,10 +64,10 @@
       "hinglish": "{payee} ({city}) ko. Ho sakta hai koi police ya adhikari banke {name} par dabaav daal raha ho. Pyaar se call kijiye ('Paisa safe hai, sab theek hai?'); daantein nahi. Asli police video call par kabhi paise nahi maangti.",
       "hi": "{payee} ({city}) को। हो सकता है कोई पुलिस या अधिकारी बनकर {name} पर दबाव डाल रहा हो। स्नेह से कॉल कीजिए ('पैसा सुरक्षित है, सब ठीक है?'); डाँटें नहीं। असली पुलिस वीडियो कॉल पर कभी पैसे नहीं माँगती।"
     },
-    "btn_call": { "en": "Call {name} on their usual number", "hinglish": "{name} ko unke purane number par call karein", "hi": "{name} को उनके पुराने नंबर पर कॉल करें" },
+    "btn_call": { "en": "Call {name} on their usual number", "hinglish": "{name} ko unke hamesha waale number par call karein", "hi": "{name} को उनके हमेशा वाले नंबर पर कॉल करें" },
     "btn_hold": { "en": "Keep on hold / Block transfer", "hinglish": "Roke rakhein (paisa surakshit)", "hi": "रोके रखें (भुगतान रोकें)" },
     "btn_approve": { "en": "I've checked, approve", "hinglish": "Maine check kar liya, approve karein", "hi": "मैंने जाँच कर ली है, मंज़ूर करें" },
-    "approve_confirm": { "en": "Have you spoken to {name} yourself, on their usual number? Approving sends ₹{amount}.", "hinglish": "Kya aapne {name} se khud unke purane number par baat ki hai? Approve karne par ₹{amount} chala jayega.", "hi": "क्या आपने {name} से खुद उनके पुराने नंबर पर बात की है? मंज़ूर करने पर ₹{amount} चला जाएगा।" },
+    "approve_confirm": { "en": "Have you spoken to {name} yourself, on their usual number? Approving sends ₹{amount}.", "hinglish": "Kya aapne {name} se khud unke hamesha waale number par baat ki hai? Approve karne par ₹{amount} chala jayega.", "hi": "क्या आपने {name} से खुद उनके हमेशा वाले नंबर पर बात की है? मंज़ूर करने पर ₹{amount} चला जाएगा।" },
     "countdown": { "en": "Auto-rejects in {mm}:{ss} if no one responds", "hinglish": "Jawab na mile to {mm}:{ss} mein apne aap radd", "hi": "जवाब न मिले तो {mm}:{ss} में अपने आप रद्द" },
     "privacy_note": {
       "en": "Conversation details, FD status and account balances are never shared with you. Approving or holding grants no account access and carries zero liability.",
@@ -86,11 +86,11 @@
     "purpose_payee_mismatch": { "en": "Payee doesn't match the purpose", "hinglish": "Payee aur kaaran mail nahi khaate", "hi": "प्राप्तकर्ता उद्देश्य से मेल नहीं खाता" },
     "urgency_deadline": { "en": "Pressured to pay now", "hinglish": "Turant paise bhejne ka dabaav", "hi": "तुरंत भुगतान का दबाव" },
     "isolation_from_family": { "en": "Kept away from family", "hinglish": "Parivaar se door rakha gaya", "hi": "परिवार से दूर रखा गया" },
-    "not_verified_via_known_number": { "en": "Not checked on a known number", "hinglish": "Purane number par baat nahi hui", "hi": "जान-पहचान वाले नंबर पर पुष्टि नहीं" },
+    "not_verified_via_known_number": { "en": "Not checked on a known number", "hinglish": "Hamesha waale number par baat nahi hui", "hi": "जान-पहचान वाले नंबर पर पुष्टि नहीं" },
     "scripted_or_deferring": { "en": "Sounds coached or scripted", "hinglish": "Sikhaya hua jawaab lag raha hai", "hi": "रटा-रटाया या सिखाया हुआ जवाब" },
     "verifiable_relationship": { "en": "Verified relationship", "hinglish": "Pehchaan ki pushti hui", "hi": "संबंध की पुष्टि हुई" },
     "prior_payments_to_payee": { "en": "Paid this payee before", "hinglish": "Is payee ko pehle bhi bheja hai", "hi": "इस प्राप्तकर्ता को पहले भी भुगतान किया है" },
-    "consistent_details": { "en": "Details consistent", "hinglish": "Jaankari sahi aur spasht hai", "hi": "विवरण संगत हैं" },
+    "consistent_details": { "en": "Details consistent", "hinglish": "Jaankari sahi aur spasht hai", "hi": "जानकारी सही और स्पष्ट है" },
     "on_active_call": { "en": "Phone or video call active", "hinglish": "Phone ya video call chalu hai", "hi": "भुगतान के समय फ़ोन या वीडियो कॉल सक्रिय" },
     "remote_access_app": { "en": "Screen-share / remote app open", "hinglish": "Screen-share app khula hai", "hi": "स्क्रीन-शेयर या रिमोट ऐप खुला है" },
     "new_payee_24h": { "en": "New payee", "hinglish": "Naya payee", "hi": "नया प्राप्तकर्ता" },
@@ -112,7 +112,7 @@
     "badge_ai_disclosed": { "en": "AI disclosed at {t}" },
     "badge_human_offered": { "en": "Human offered at {t}" },
     "decided_by": { "en": "Decided by: {who}" },
-    "who": { "rule": "bank rule", "ai_recommendation": "AI recommendation, confirmed by rules", "trusted_person": "trusted person", "human_officer": "bank officer" },
+    "who": { "rule": "bank rule", "ai_recommendation": "AI recommendation, confirmed by rules", "trusted_person": "trusted person", "human_officer": "routed to bank officer", "pending": "safety check in progress" },
     "counterfactual": { "en": "Would have cleared without: {signal}" },
     "report_1930": { "en": "File a 1930 / cybercrime.gov.in / Suspect Registry report (pre-filled)" },
     "synthetic_banner": { "en": "Demo: synthetic data, not a bank product." }

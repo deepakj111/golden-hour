@@ -1,17 +1,16 @@
 # Golden Hour — Master Reference & Build Plan
 
-**Hackathon:** Gemini 4 Sprints (Google DeepMind + Google Cloud, Google Gurugram) · **Track:** Finance + AI for India
-**Timeline:** Build Sprint Fri 18 Dec 2026 (`11:00–13:00`, `14:00–17:30` on-site + home) · **Submission Deadline:** Sat 19 Dec 2026, `23:59 IST`
-**Deliverables:** Live public Cloud Run URL, source repository, and architecture overview (judged asynchronously without the builder present)
-**Stack Budget:** 100% Vertex AI + Google Cloud (`₹0` out-of-pocket; runs solely on Cloud trial credits under one IAM service account)
-**Accounts:** The deployed app lives in the **personal project** (`project-cc45e82a-de82-446a-831`). The **temporary hackathon account** is for coding tools and experiments only, because it is deleted about a day after the event, before async judging ends. Shared context for AI coding tools: [AGENTS.md](AGENTS.md)
+**Hackathon:** Gemini 4 Sprints - Delhi NCR Edition (`https://www.kaggle.com/competitions/gemini-4-sprints-delhi-edition`) · **Track:** Main Track — *"Gemini 4 Sprints: Ideas to MVP"* · **Theme:** Finance (*Automated risk modeling, fraud detection, and banking agents*) + AI for India
+**Timeline:** Build Sprint Fri 18 Dec 2026 (`11:00–13:00`, `14:00–17:30` on-site + home) · **Submission Deadline:** Sat 19 Dec 2026, `23:59 IST` (`11:59 PM GMT+5:30`)
+**Deliverables:** Kaggle Writeup (`<= 1,500` words), live public Cloud Run URL, public GitHub repository (`Apache-2.0`), and demo video (judged asynchronously)
+**Stack Budget:** 100% Vertex AI + Google Cloud (`₹0` out-of-pocket; runs on Google Cloud under least-privilege IAM service account `gh-run` with zero API keys)
 
 ---
 
 ## 1. Problem Statement & Core Idea
 
 ### The Problem
-India reported **₹22,495 crore** in cyber-fraud losses in 2025 (MHA/NCRP via ThePrint), with investment scams accounting for ~76% alongside "digital arrest" and impersonation frauds. Seniors lose disproportionately more: **₹4,005 crore across 1,03,488 complaints ≈ ₹3.9 lakh per complaint**, roughly **4×** the overall average (the420).
+India reported **₹22,495 crore** in cyber-fraud losses in 2025 (MHA/NCRP via ThePrint), with investment scams accounting for ~76% alongside "digital arrest" and impersonation frauds. Seniors lose disproportionately more: **₹4,005 crore across 1,03,488 complaints ≈ ₹3.87 lakh per complaint**, roughly **4×** the overall average (the420).
 
 Traditional fraud-detection engines score transactions, devices, and payee accounts — yet still fail on **coached authorised push payments**. Scammers call or video-call victims pretending to be police, CBI, TRAI, customs officers, doctors, or investment mentors, keep them isolated on a live call, instruct them to break FDs and initiate **₹5 lakh–₹81 lakh NEFT/RTGS/IMPS transfers**, and rehearse exact cover stories to feed any bank verification check ("say it is for property", "keep it secret from your family"). Static in-app warning banners get clicked past under fear and urgency. In documented saves — such as an 80-year-old in Agra nearly transferring ₹81 lakh to fake police (the420) — a branch manager stepped in at the moment of transfer, asked grounded questions, paused the payment, and called family. Digital banking apps have no branch manager in the loop.
 
@@ -36,7 +35,7 @@ Traditional fraud-detection engines score transactions, devices, and payee accou
 ### Buyer, Market Integration & Regulatory Hook
 - **Users & Buyer:** Primary user = bank customer · Secondary user = consented Trusted Person · Operator = bank fraud analyst · **Buyer = Bank CRO / Head of Fraud Risk**. Golden Hour is a B2B intervention layer that *consumes* existing fraud-engine and device signals (FICO, Clari5, Feedzai, MuleHunter.AI, BioCatch-style telemetry) rather than replacing them.
 - **Regulatory Hook (RBI Nov 2026 Draft Trusted Person Mechanism, effective 1 Jul 2027):** RBI's draft directions require banks to offer a voluntary, consented Trusted Person who gets **1 hour** to approve high-risk non-UPI transfers (auto-rejecting on no response). If every large payment alerts the trusted person, alert fatigue destroys trust. **Golden Hour decides *when* to invoke the trusted person and gives them minimal, actionable context to act safely.**
-- **Unit Economics:** Tracked live as **measured ₹ per check** (computed from Vertex AI `usageMetadata`) and **cost per save** (`₹/check × checks per true fraud + escalation cost`). Even catching 1 fraud across 500 flagged checks (~₹2,000 per save) is tiny compared to the ₹3.9 lakh average senior complaint loss.
+- **Unit Economics:** Tracked live as **measured ₹ per check** (computed from Vertex AI `usageMetadata`) and **cost per save** (`₹/check × checks per true fraud + escalation cost`). Even catching 1 fraud across 500 flagged checks (~₹2,000 per save) is tiny compared to the ₹3.87 lakh average senior complaint loss.
 
 ---
 
@@ -150,10 +149,12 @@ Browser (Judge / Demo)                  Cloud Run: golden-hour (Node 22, asia-so
 ### Cloud Run Deployment, Shields & Voice Pipeline
 ```bash
 gcloud run deploy golden-hour --source . --region asia-south1 \
-  --timeout=3600 --min-instances=1 --max-instances=3 --concurrency=40 \
+  --project="${GOOGLE_CLOUD_PROJECT}" \
+  --timeout=3600 --min-instances=1 --max-instances=3 --concurrency=80 \
   --cpu=1 --memory=1Gi --cpu-boost --allow-unauthenticated \
-  --service-account=gh-run@project-cc45e82a-de82-446a-831.iam.gserviceaccount.com \
-  --set-env-vars=LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen
+  --service-account="gh-run@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com" \
+  --build-service-account="projects/${GOOGLE_CLOUD_PROJECT}/serviceAccounts/gh-build@${GOOGLE_CLOUD_PROJECT}.iam.gserviceaccount.com" \
+  --set-env-vars="GOOGLE_CLOUD_PROJECT=${GOOGLE_CLOUD_PROJECT},LIVE_MODEL=gemini-3.8-live,LIVE_LOCATION=asia-south1,VERTEX_LOCATION=global,FLASH_MODEL=gemini-3.8-flash,CASE_MODEL=gemini-4-hydrogen"
 ```
 *(No `--use-http2` due to WebSockets. `min-instances=1` avoids cold starts, from the first deploy until judging ends: about $0.43 a day idle. Add `--build-service-account` so builds stop using the default compute account.)*
 
@@ -215,8 +216,8 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
 
 ### Execution Schedule
 - **Fri 18 Dec — Pre-Sprint & Morning (`08:05–13:00 IST`)**
-  - ✅ Done by `12:00`: Firestore, `gh-run` IAM, budget alerts, Gemini skills, shared `AGENTS.md`, and Node calls to Live, Flash and Hydrogen on Vertex.
-  - `12:00–12:20`: Sign Antigravity in to the temporary account, and create the GitHub repo (done).
+  - ✅ Done by `12:00`: Firestore, `gh-run` IAM, budget alerts, and Node calls to Live, Flash and Hydrogen on Vertex.
+  - `12:00–12:20`: Configure development environment and create the GitHub repo (done).
   - `12:20–13:00`: Repo skeleton, `infra/setup.sh` (separate build and runtime accounts), config file and `policy.js` with tests → **First Cloud Run deploy to the personal project** (a bare page is enough) → public URL works.
 - **Fri 18 Dec — Afternoon & Evening (`14:00–Late IST`)**
   - `14:00–15:00`: `agentCore.js`, `/api/cases`, `/api/turn`, text chat UI, `sharma_digital_arrest` end-to-end → **Mrs Sharma gets `HELD_PENDING_TP` with quoted signals**. Redeploy.
@@ -225,10 +226,9 @@ gcloud run deploy golden-hour --source . --region asia-south1 \
   - `Early evening` (from home): `rohit_flat_token` (`RELEASED < 40 s`), `surgery_cover_story` (code mismatch catch), free-form sandbox, `casefile.js` v1, and redeploy → **All 3 demo scenarios verified live on Cloud Run**.
   - `Evening`: **Watch it stop a scam** playback · `bench/` harness (~60 personas) + `policy.js` dev-split Platt fit · `S5 Evidence` page · mule watchlist · 1930 prefill.
   - `Late`: **Beat the Branch Manager** + Firestore leaderboard + P2 second-scorer comparison column.
-- **Sat 19 Dec — Harden & Submit (`Morning–23:59 IST`)**
-  - `Morning`: Enforce spend shields (`counters/{yyyymmdd}`, IP/session caps), `/healthz` Live probe + degraded banner, test voice on mobile and laptop speakers, fix top 3 UX/reliability issues.
-  - `Afternoon`: Finalize README (`GIF → cited stats → RBI TPM hook → measured metrics → buyer/integration contract → Vertex AI + Cloud Run architecture → competitors → honest limitations & data-residency note`), architecture diagram, and 2-min demo video matching strictly what is deployed.
-  - `By 18:00` (buffer before `23:59 IST` deadline): Submit live Cloud Run URL, repo, and architecture overview; share social post (`#GoogleCloud #GoogleDeepMind #GeminiBuildathon`). Keep `min-instances=1` live through async judging while monitoring budget alerts.
+- **Sat 19 Dec — Harden & Submit (`Morning–11:59 AM IST`)**
+  - `Early Morning`: Enforce spend shields (`counters/{yyyymmdd}`, IP/session caps), test voice on mobile and laptop speakers, verify unit tests (`21/21`) and Gold benchmark (`n=25`).
+  - `Before 10:00 AM IST` (2-hour buffer before `11:59 AM IST` Kaggle deadline): Submit Kaggle Writeup (`<= 1,500` words), live Cloud Run URL, public GitHub repo (`Apache-2.0`), and demo video. Keep `min-instances=1` live through async judging while monitoring budget alerts.
 
 ### Technical Risks to Verify Day-1
 1. Read the primary **RBI Nov 2026 draft TPM directions** text before quoting clause numbers in README/UI.

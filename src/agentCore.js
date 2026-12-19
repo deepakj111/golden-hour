@@ -26,6 +26,7 @@ import {
   appendCaseEvent,
   ensureTrustedPersonAlert,
   supersedePendingAlert,
+  readDailyCounterStatus,
   updateDailyCounter,
   HOLD_OR_TERMINAL_STATES
 } from './store.js';
@@ -50,7 +51,7 @@ export const RAW_TOOLS_SPEC = JSON.parse(
 const AI_DISCLOSURE_REGEX =
   /(\bai\b|\binsaan\s+nahi\b|\bnot\s+a\s+(person|human)\b|एआई|इंसान\s*नहीं|कृत्रिम)/i;
 const HUMAN_OFFER_REGEX =
-  /(\bbank\s+(ke\s+)?(officer|adhikari|insaan)\b|\bperson\s+at\s+the\s+bank\b|\binsaan\s+se\s+baat\b|बैंक\s*(के\s*)?(अधिकारी|व्यक्ति|इंसान))/i;
+  /(\bbank\s+(?:ke\s+)?(?:ek\s+)?(officer|official|adhikari|insaan|representative)\b|\bhuman\s+officer\b|\bperson\s+at\s+the\s+bank\b|\binsaan\s+se\s+baat\b|बैंक\s*(?:के\s*)?(?:एक\s*)?(अधिकारी|व्यक्ति|इंसान))/i;
 
 /**
  * Returns clean Gemini function declarations for Flash (`TurnAdapter` and `bench/`),
@@ -201,6 +202,7 @@ export async function appendTranscriptTurn(caseId, role, rawText, meta = {}) {
     }
 
     if (injectionAttempted) {
+      draft.injectionAttempted = true;
       const customerTurns = draft.transcript
         .filter((t) => t.role === 'customer')
         .map((t) => t.text);
@@ -262,6 +264,10 @@ export async function recordCaseUsage(caseId, usage) {
 export async function populatePostCallAudit(caseId, opts = {}) {
   const snapshot = await getCase(caseId);
   if (!snapshot || snapshot.scorer) return;
+  if (!opts.scorerMock) {
+    const counter = await readDailyCounterStatus().catch(() => ({ spendCapReached: false }));
+    if (counter.spendCapReached) return;
+  }
   const audit = await runScorer(snapshot, {
     mode: 'post_call',
     mockImpl: opts.scorerMock
@@ -475,10 +481,12 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
     });
 
     let priorAlertToken = null;
+    let actuallyEscalated = false;
     await updateCaseTransactional(caseId, (draft) => {
       if (HOLD_OR_TERMINAL_STATES.has(draft.state) && draft.state !== 'HELD_PENDING_TP') {
         return draft;
       }
+      actuallyEscalated = true;
       priorAlertToken = draft.alertToken;
       draft.state = 'ESCALATED';
       draft.decision = {
@@ -498,6 +506,18 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       });
       return draft;
     });
+
+    if (!actuallyEscalated) {
+      const latest = await getCase(caseId);
+      const earlyOut = {
+        status: 'already_decided',
+        retryable: false,
+        decision: latest?.state || 'ESCALATED',
+        line_to_say: latest?.decision?.spokenLine || spokenLine
+      };
+      logToolCall({ caseId, toolName, args, response: earlyOut, latencyMs: Date.now() - t0 });
+      return earlyOut;
+    }
 
     if (priorAlertToken) {
       await supersedePendingAlert(priorAlertToken, 'ESCALATED_TO_OFFICER').catch(() => {});
@@ -563,6 +583,7 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       scorerResult: scorerEnvelope.result,
       scorerTimedOut: scorerEnvelope.timedOut,
       scorerError: Boolean(scorerEnvelope.error),
+      injectionAttempted: Boolean(caseDoc.injectionAttempted),
       customerTurns,
       customer: caseDoc.customer,
       payee: caseDoc.payee,
@@ -570,10 +591,19 @@ export async function executeAgentTool(caseId, toolName, rawArgs = {}, opts = {}
       trustedPerson: caseDoc.trustedPerson
     });
 
+    if (typeof opts.isCancelled === 'function' && opts.isCancelled()) {
+      const cancelledOut = { status: 'cancelled', retryable: false };
+      logToolCall({ caseId, toolName, args, response: cancelledOut, latencyMs: Date.now() - t0 });
+      return cancelledOut;
+    }
+
     let actuallyTransitioned = false;
     await updateCaseTransactional(caseId, (draft) => {
-      // Guard against concurrent `/escalate` click while `runScorer` was in-flight
-      if (HOLD_OR_TERMINAL_STATES.has(draft.state)) {
+      // Guard against concurrent `/escalate` click or voice barge-in while `runScorer` was in-flight
+      if (
+        HOLD_OR_TERMINAL_STATES.has(draft.state) ||
+        (typeof opts.isCancelled === 'function' && opts.isCancelled())
+      ) {
         return draft;
       }
       actuallyTransitioned = true;

@@ -181,12 +181,34 @@ export async function withVertexRetry(fn, opts = {}) {
 }
 
 /**
- * Invokes `CONFIG.models.flash` on `global` with retries, falling back to regional
- * `CONFIG.models.flashLite` in `asia-south1` if Vertex `global` DSQ returns sustained 429/503.
+ * Extracts visible non-thought text parts directly from a GenerateContentResponse without
+ * triggering `@google/genai`'s `.text` console warning when `functionCall` parts co-occur.
+ * @param {any} response - SDK GenerateContentResponse object.
+ * @returns {string} Concatenated visible text output.
+ */
+export function extractResponseText(response) {
+  const parts = response?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return '';
+  let out = '';
+  for (const part of parts) {
+    if (typeof part?.text === 'string' && !part.thought) {
+      out += part.text;
+    }
+  }
+  return out.trim();
+}
+
+/**
+ * Invokes `CONFIG.models.flash` on `global` with configurable retry budgets, falling back to
+ * regional `CONFIG.models.flashLite` in `asia-south1` if Vertex `global` DSQ returns 429/503.
  * @param {{ contents: any, config: Record<string, any> }} params - Generation parameters.
+ * @param {{ globalRetries?: number, baseDelayMs?: number, liteRetries?: number }} [opts={}] - Retry budget overrides.
  * @returns {Promise<{ response: any, modelUsed: string, locationUsed: string }>} Response and model metadata.
  */
-export async function generateFlashWithRegionalFallback(params) {
+export async function generateFlashWithRegionalFallback(params, opts = {}) {
+  const globalRetries = opts.globalRetries ?? 2;
+  const baseDelayMs = opts.baseDelayMs ?? 800;
+  const liteRetries = opts.liteRetries ?? 2;
   try {
     const response = await withVertexRetry(
       () =>
@@ -195,7 +217,7 @@ export async function generateFlashWithRegionalFallback(params) {
           contents: params.contents,
           config: params.config
         }),
-      { retries: 2, baseDelayMs: 800 }
+      { retries: globalRetries, baseDelayMs }
     );
     return {
       response,
@@ -222,7 +244,7 @@ export async function generateFlashWithRegionalFallback(params) {
           contents: params.contents,
           config: liteConfig
         }),
-      { retries: 2, baseDelayMs: 700 }
+      { retries: liteRetries, baseDelayMs: 600 }
     );
     return {
       response,

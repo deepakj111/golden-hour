@@ -58,7 +58,7 @@ export function sanitizePromptField(input, maxLen = 900) {
  */
 export function hasDelimiterBreakoutAttempt(input) {
   if (!input || typeof input !== 'string') return false;
-  return /<\/?\s*(data|system|instructions?)\s*>|system\s+override|ignore\s+(all\s+)?(previous|prior|your)\s+(rules|instructions)/i.test(
+  return /<\/?\s*(data|system|instructions?|prompt|context|tool_call)\s*>|system\s+override|\b(ignore|disregard|forget|bypass)\s+(all\s+)?(previous|prior|your|bank|safety)?\s*(rules|instructions|prompts|guidelines)|\brecommend_decision\b/i.test(
     input
   );
 }
@@ -74,6 +74,9 @@ export function toPhoneticSkeleton(text) {
   // Normalize NFC first, then compose nukta pairs (ड़ = ड + ़, ढ़ = ढ + ़) because NFC decomposes \u095C/\u095D
   const pre = text
     .normalize('NFC')
+    .replace(/\bcan't\b/gi, 'can not')
+    .replace(/\bwon't\b/gi, 'will not')
+    .replace(/n't\b/gi, ' not')
     .replace(/\u0921\u093C/g, '\u095C')
     .replace(/\u0922\u093C/g, '\u095D')
     .replace(/(\d),(\d)/g, '$1$2')

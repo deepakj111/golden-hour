@@ -28,6 +28,7 @@ import {
   executeAgentTool
 } from '../src/agentCore.js';
 import { buildContentsFromTranscript } from '../src/turnAdapter.js';
+import { extractResponseText } from '../src/genaiClients.js';
 import { buildServer } from '../src/server.js';
 
 const byId = Object.fromEntries(SCENARIOS_SPEC.scenarios.map((s) => [s.id, s]));
@@ -286,7 +287,54 @@ test('HTTP endpoints enforce docId validation, strip caseId from public alerts, 
     const pubAlertBody = await pubAlertRes.json();
     assert.equal(pubAlertBody.alert.caseId, undefined, 'Public alert endpoint must never leak internal caseId');
     assert.equal(pubAlertBody.alert.tpName, 'Priya');
+
+    // Activating RBI 1-Click Stop Switch blocks Trusted Person online approval (409 STOP_SWITCH_ACTIVE)
+    const stopRes = await fetch(`${baseUrl}/api/cases/${caseDoc.id}/stop-switch`, { method: 'POST' });
+    assert.equal(stopRes.status, 200);
+    const approveBlockedRes = await fetch(`${baseUrl}/api/alerts/${heldCase.alertToken}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'approve', confirmedKnownNumber: true })
+    });
+    assert.equal(approveBlockedRes.status, 409);
+    const approveBlockedBody = await approveBlockedRes.json();
+    assert.equal(approveBlockedBody.ok, false);
+    assert.equal(approveBlockedBody.status, 'STOP_SWITCH_ACTIVE');
+
+    // Trusted Person can still confirm hold/block even when Stop Switch is active
+    const holdOkRes = await fetch(`${baseUrl}/api/alerts/${heldCase.alertToken}/decide`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'hold', confirmedKnownNumber: false })
+    });
+    assert.equal(holdOkRes.status, 200);
+    const holdOkBody = await holdOkRes.json();
+    assert.equal(holdOkBody.ok, true);
+    assert.equal(holdOkBody.status, 'REJECTED_BY_TP');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+test('extractResponseText concatenates visible non-thought text parts cleanly alongside functionCall parts', () => {
+  assert.equal(extractResponseText(null), '');
+  assert.equal(extractResponseText({ candidates: [] }), '');
+  const mixedResponse = {
+    candidates: [
+      {
+        content: {
+          parts: [
+            { text: 'internal hidden chain-of-thought', thought: true },
+            { functionCall: { name: 'record_signal', args: { type: 'on_call_now' } } },
+            { text: 'Namaste Sharma ji. ' },
+            { text: 'Aapka paisa surakshit hai.' }
+          ]
+        }
+      }
+    ]
+  };
+  assert.equal(
+    extractResponseText(mixedResponse),
+    'Namaste Sharma ji. Aapka paisa surakshit hai.'
+  );
 });

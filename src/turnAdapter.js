@@ -7,7 +7,11 @@
 
 import { CONFIG } from './config.js';
 import { selectSpokenLine } from './policy.js';
-import { computeUsageCost, generateFlashWithRegionalFallback } from './genaiClients.js';
+import {
+  computeUsageCost,
+  extractResponseText,
+  generateFlashWithRegionalFallback
+} from './genaiClients.js';
 import {
   getCase,
   updateCaseTransactional,
@@ -109,7 +113,15 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
   const caseStart = await getCase(caseId);
   if (!caseStart) throw new Error(`Case not found: ${caseId}`);
 
-  const systemInstruction = buildSystemInstruction(caseStart);
+  let systemInstruction = buildSystemInstruction(caseStart);
+  if ((caseStart.signals?.length || 0) > 0 || (caseStart.purposeChecks?.length || 0) > 0) {
+    const priorSigs = (caseStart.signals || []).map((s) => s.type).join(', ') || 'none';
+    const lastPurpose = caseStart.purposeChecks?.[caseStart.purposeChecks.length - 1];
+    const purposeNote = lastPurpose
+      ? `${lastPurpose.result} (${lastPurpose.category || 'unclear'})`
+      : 'not_checked_yet';
+    systemInstruction += `\nPRIOR VERIFIED TOOL FACTS: recorded_signals=[${priorSigs}]; last_purpose_check=${purposeNote}. Do not repeat already-completed checks unless new facts emerge.`;
+  }
   const tools = [{ functionDeclarations: getFlashFunctionDeclarations() }];
   const contents = [...initialContents];
 
@@ -145,7 +157,7 @@ async function runFlashAgentLoop(caseId, initialContents, opts = {}) {
       costInr: usage.costInr
     });
 
-    const stepText = String(response.text || '').trim();
+    const stepText = extractResponseText(response);
     if (stepText) {
       finalTextParts.push(stepText);
     }

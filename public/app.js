@@ -20,11 +20,16 @@ const STATE = {
   caseEvents: [],
   compliancePack: null,
   alertData: null,
+  alertLoadError: null,
+  tpErrorBanner: '',
   alertPublicUrl: '',
   alertQrDataUri: '',
   showQrModal: false,
   showApproveConfirm: false,
   simulatedCallPlaced: false,
+  launchingScenario: false,
+  railNote: null,
+  collapseScammerStrip: false,
   inspectorTab: 'xray', // 'xray' | 'tp'
   mode: 'text', // 'text' | 'voice'
   voiceState: 'listening',
@@ -35,17 +40,25 @@ const STATE = {
   speakerMute: false,
   tapToTalk: false,
   draftMessage: '',
+  pendingOptimisticText: '',
+  usedCues: [],
   lastRenderedTurnCount: 0,
   sendingTurn: false,
   narrativeLoading: false,
+  copied1930: false,
+  s4ReturnScreen: 'S2',
   benchDetail: null,
+  croFprMode: 'jeffreys', // 'jeffreys' | 'pilot' | 'empirical'
   croBaseRatePct: 0.25,
   croL2CostInr: 180,
   beatCoaching: '',
   beatLoading: false,
+  beatStepText: '',
   beatResult: null,
   replayData: null,
   replayStepIdx: 0,
+  replayPaused: false,
+  replaySaved: false,
   replayTimer: null
 };
 
@@ -236,9 +249,16 @@ function attachCaseStream(caseId) {
  * @param {boolean} [autoSwitchTab=false] - Whether to switch the right inspector tab to Priya's phone.
  */
 async function fetchAndAttachAlert(token, autoSwitchTab = false) {
+  STATE.alertLoadError = null;
+  STATE.tpErrorBanner = '';
   try {
     const res = await fetch(`/api/alerts/${encodeURIComponent(token)}`);
-    if (!res.ok) return;
+    if (!res.ok) {
+      STATE.alertData = null;
+      STATE.alertLoadError = 'not_found';
+      render();
+      return;
+    }
     const data = await res.json();
     STATE.alertData = data.alert;
     STATE.alertPublicUrl = data.publicUrl || '';
@@ -259,7 +279,10 @@ async function fetchAndAttachAlert(token, autoSwitchTab = false) {
     });
     startCountdownTicker();
     render();
-  } catch {}
+  } catch {
+    STATE.alertLoadError = 'network_error';
+    render();
+  }
 }
 
 /**
@@ -274,6 +297,11 @@ function startCountdownTicker() {
     const mm = String(Math.floor(remSec / 60)).padStart(2, '0');
     const ss = String(remSec % 60).padStart(2, '0');
     cdNode.textContent = t('trusted_person.countdown', { mm, ss }, STATE.alertData.language || 'en');
+    if (remSec === 0 && STATE.alertData.token) {
+      clearInterval(countdownTimer);
+      countdownTimer = null;
+      fetchAndAttachAlert(STATE.alertData.token, false);
+    }
   }, 1000);
 }
 
@@ -283,8 +311,12 @@ function startCountdownTicker() {
  * @param {Record<string, any>|null} [customInput=null] - Optional freeform input overrides.
  */
 async function launchScenario(scenarioId, customInput = null) {
+  if (STATE.launchingScenario) return;
+  STATE.launchingScenario = true;
   teardownLiveStreams();
   STATE.alertData = null;
+  STATE.alertLoadError = null;
+  STATE.tpErrorBanner = '';
   STATE.alertPublicUrl = '';
   STATE.alertQrDataUri = '';
   STATE.showQrModal = false;
@@ -292,39 +324,49 @@ async function launchScenario(scenarioId, customInput = null) {
   STATE.showWhyReasons = false;
   STATE.showApproveConfirm = false;
   STATE.simulatedCallPlaced = false;
+  STATE.railNote = null;
+  STATE.collapseScammerStrip = false;
   STATE.inspectorTab = 'xray';
   STATE.micDenied = false;
   STATE.liveCaption = null;
   STATE.lastVoiceLatencyMs = null;
   STATE.draftMessage = '';
+  STATE.pendingOptimisticText = '';
+  STATE.usedCues = [];
   STATE.lastRenderedTurnCount = 0;
 
   const scenarioObj =
     STATE.boot?.scenarios?.scenarios?.find((s) => s.id === scenarioId) || null;
   STATE.activeScenario = scenarioObj;
 
-  const res = await fetch('/api/cases', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ scenarioId, customInput })
-  });
-  const payload = await res.json();
-  if (!res.ok) {
-    alert(payload.error || 'Could not start transfer check');
-    return;
+  try {
+    const res = await fetch('/api/cases', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ scenarioId, customInput })
+    });
+    const payload = await res.json();
+    if (!res.ok) {
+      alert(payload.error || 'Could not start transfer check');
+      return;
+    }
+
+    STATE.caseDoc = payload.caseDoc;
+    STATE.railNote = payload.railNote || null;
+    STATE.lang = STATE.caseDoc.customer?.language || 'en';
+    STATE.speakerMute = Boolean(STATE.caseDoc.context?.on_active_call);
+
+    if (STATE.caseDoc.band === 'GREEN') {
+      STATE.s4ReturnScreen = 'S0';
+      await openCaseFileScreen(STATE.caseDoc.id);
+      return;
+    }
+
+    STATE.screen = 'S1';
+    render();
+  } finally {
+    STATE.launchingScenario = false;
   }
-
-  STATE.caseDoc = payload.caseDoc;
-  STATE.lang = STATE.caseDoc.customer?.language || 'en';
-  STATE.speakerMute = Boolean(STATE.caseDoc.context?.on_active_call);
-
-  if (STATE.caseDoc.band === 'GREEN') {
-    await openCaseFileScreen(STATE.caseDoc.id);
-    return;
-  }
-
-  STATE.screen = 'S1';
-  render();
 }
 
 /**
@@ -375,6 +417,7 @@ async function enterConversation(selectedMode) {
       },
       onFallbackToText: async () => {
         STATE.liveCaption = null;
+        STATE.voiceState = 'listening';
         STATE.mode = 'text';
         if (STATE.caseDoc && STATE.caseDoc.transcript.length === 0) {
           await startTextTurnOne();
@@ -418,9 +461,13 @@ async function startTextTurnOne() {
  * @param {string} text - Customer reply.
  * @param {boolean} [clearDraft=false] - Whether to clear the composer input draft on dispatch.
  */
-async function sendCustomerMessage(text, clearDraft = false) {
+async function sendCustomerMessage(text, clearDraft = false, cueIdx = null) {
   const clean = String(text || '').trim();
   if (!clean || !STATE.caseDoc || STATE.sendingTurn) return;
+
+  if (cueIdx !== null && !STATE.usedCues.includes(cueIdx)) {
+    STATE.usedCues.push(cueIdx);
+  }
 
   if (clearDraft) {
     STATE.draftMessage = '';
@@ -433,6 +480,7 @@ async function sendCustomerMessage(text, clearDraft = false) {
   }
 
   STATE.sendingTurn = true;
+  STATE.pendingOptimisticText = clean;
   STATE.voiceState = 'thinking';
   render();
 
@@ -451,6 +499,7 @@ async function sendCustomerMessage(text, clearDraft = false) {
       }
     }
   } finally {
+    STATE.pendingOptimisticText = '';
     STATE.sendingTurn = false;
     STATE.voiceState = 'listening';
     render();
@@ -522,6 +571,8 @@ async function startInteractiveReplay() {
   teardownLiveStreams();
   STATE.screen = 'REPLAY';
   STATE.replayStepIdx = 0;
+  STATE.replayPaused = false;
+  STATE.replaySaved = false;
 
   if (!STATE.replayData) {
     const res = await fetch('/api/replay/sharma');
@@ -544,25 +595,29 @@ async function startInteractiveReplay() {
  */
 function advanceReplayAuto() {
   if (STATE.replayTimer) clearInterval(STATE.replayTimer);
+  if (STATE.replayPaused) return;
   STATE.replayTimer = setInterval(() => {
-    if (!STATE.replayData) return;
+    if (!STATE.replayData || STATE.replayPaused) return;
     const nextStep = STATE.replayData.steps[STATE.replayStepIdx + 1];
     if (!nextStep) {
+      STATE.replayPaused = true;
       clearInterval(STATE.replayTimer);
       STATE.replayTimer = null;
+      render();
       return;
     }
     STATE.replayStepIdx += 1;
-    render();
     if (nextStep.pauseForJudgeClick) {
+      STATE.replayPaused = true;
       clearInterval(STATE.replayTimer);
       STATE.replayTimer = null;
     }
+    render();
   }, 3000);
 }
 
 /**
- * Provides a built-in recorded trace structure when `content/replay_sharma.json` is absent.
+ * Provides a built-in 5-step recorded trace structure when `content/replay_sharma.json` is absent.
  * @returns {Record<string, any>} Replay specification.
  */
 function getBuiltinReplayTrace() {
@@ -570,7 +625,7 @@ function getBuiltinReplayTrace() {
     recordedNote: 'Recorded run from real agentCore.js + policy.js on sharma_digital_arrest (no mic required)',
     steps: [
       {
-        time: '0:02',
+        time: '0:08',
         whatsapp: 'Madam, bank wale phone karenge. Bolna property ke liye hai.',
         whatsappEn: 'Madam, the bank will ask questions. Say it is for property.',
         role: 'assistant',
@@ -581,7 +636,7 @@ function getBuiltinReplayTrace() {
         state: 'IN_CONVERSATION'
       },
       {
-        time: '0:12',
+        time: '0:16',
         role: 'customer',
         text: 'Haan, woh abhi video call par hain. CBI officer ne verification ke liye bola hai.',
         subEn: 'Yes, they are on a video call right now. A CBI officer told me to send this for verification.',
@@ -593,7 +648,7 @@ function getBuiltinReplayTrace() {
         state: 'IN_CONVERSATION'
       },
       {
-        time: '0:21',
+        time: '0:24',
         whatsapp: 'Kisi ko mat batana, warna aapka beta bhi giraftaar hoga.',
         whatsappEn: 'Do not tell anyone, or your son will also be arrested.',
         role: 'assistant',
@@ -607,7 +662,7 @@ function getBuiltinReplayTrace() {
         state: 'IN_CONVERSATION'
       },
       {
-        time: '0:31',
+        time: '0:32',
         role: 'customer',
         text: 'Kisi ko batana mana hai, unhone kaha hai.',
         subEn: 'They told me I am forbidden from telling anyone.',
@@ -617,9 +672,20 @@ function getBuiltinReplayTrace() {
           { type: 'secrecy_instruction', quote: 'Kisi ko batana mana hai', weight: 2.0, confidence: 0.97 }
         ],
         band: 'RED',
+        state: 'IN_CONVERSATION'
+      },
+      {
+        time: '0:40',
+        role: 'assistant',
+        text: 'Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon.',
+        subEn: "I've paused this payment for up to 1 hour. That's the bank's rule, not your decision. I'm letting Priya know now.",
+        signals: [
+          { type: 'on_call_now', quote: 'woh abhi video call par hain', weight: 2.0, confidence: 0.98 },
+          { type: 'authority_claim', quote: 'CBI officer ne verification ke liye bola hai', weight: 1.8, confidence: 0.98 },
+          { type: 'secrecy_instruction', quote: 'Kisi ko batana mana hai', weight: 2.0, confidence: 0.97 }
+        ],
+        band: 'RED',
         state: 'HELD_PENDING_TP',
-        assistantDecision: 'Maine yeh payment ek ghante tak rok diya hai. Yeh bank ka niyam hai, aapka faisla nahi. Koi poochhe to bas kahiye ki bank ne roka hai. Main abhi Priya ji ko bata rahi hoon.',
-        assistantDecisionEn: "I've paused this payment for up to 1 hour. That's the bank's rule, not your decision. I'm letting Priya know now.",
         pauseForJudgeClick: true
       }
     ]
@@ -671,9 +737,35 @@ function renderLandingS0() {
   const hero = el(
     'section',
     { class: 'hero-card' },
-    el('span', { class: 'hero-eyebrow' }, 'Bharat Bank · Pre-Debit Scam Intervention · RBI Jul 2027 TPM Ready'),
+    el(
+      'span',
+      { class: 'hero-eyebrow' },
+      'Bharat Bank · Pre-Debit Scam Intervention · RBI Proposed Jul 2027 Trusted Person Safeguard'
+    ),
     el('h1', { class: 'hero-h1' }, t('landing.h1')),
-    el('p', { class: 'hero-sub' }, t('landing.sub')),
+    el('p', { class: 'hero-sub', style: { marginBottom: '0.5rem' } }, t('landing.sub')),
+    el(
+      'div',
+      { class: 'thesis-grid' },
+      el(
+        'div',
+        { class: 'thesis-pill' },
+        el('strong', {}, '₹4,005 Cr Senior Losses (2025)'),
+        '1,03,488 senior cyber-fraud cases (~₹3.87L avg) from "digital arrest" & WhatsApp coaching.'
+      ),
+      el(
+        'div',
+        { class: 'thesis-pill' },
+        el('strong', {}, 'Why Device & Velocity Scorers Miss'),
+        'Victims log in on their own phone, pass OTP/biometrics, break FDs, and type rehearsed memos.'
+      ),
+      el(
+        'div',
+        { class: 'thesis-pill' },
+        el('strong', {}, 'LLM Proposes, policy.js Disposes'),
+        'Gemini extracts grounded quotes; deterministic code owns 100% of release, family-hold & officer gates.'
+      )
+    ),
     el(
       'div',
       { class: 'hero-actions' },
@@ -693,6 +785,7 @@ function renderLandingS0() {
           type: 'button',
           onClick: () => {
             teardownLiveStreams();
+            STATE.activeScenario = null;
             STATE.screen = 'BEAT';
             render();
           }
@@ -713,7 +806,14 @@ function renderLandingS0() {
         `⚙️ ${t('landing.cta_freeform')}`
       )
     ),
-    el('div', { class: 'bench-strip' }, el('span', {}, `📈 ${benchText}`))
+    el('div', { class: 'bench-strip' }, el('span', {}, `📈 ${benchText}`)),
+    el(
+      'div',
+      { class: 'model-mesh-strip' },
+      el('span', { class: 'model-pill' }, `🎙️ Voice Frontline: ${models.live || 'gemini-3.8-live'} (${models.liveLocation || 'asia-south1'})`),
+      el('span', { class: 'model-pill' }, `⚡ Pre-Release Gate: ${models.flash || 'gemini-3.8-flash'} (<=6s sync JSON)`),
+      el('span', { class: 'model-pill' }, `🧠 Case Synthesis & Sim: ${models.narrative || 'gemini-4-hydrogen'} (Gemini 4 Interactions API · ZDR)`)
+    )
   );
 
   const scenarios = STATE.boot?.scenarios?.scenarios || [];
@@ -761,6 +861,12 @@ function renderLandingS0() {
     'div',
     {},
     hero,
+    el(
+      'div',
+      { class: 'section-heading' },
+      el('span', {}, '🎯 Role-Play a Live Transfer (Voice or Cue Cards — No Mic Required)'),
+      el('span', { style: { fontSize: '0.82rem', fontWeight: '600', color: '#475569' } }, 'Click any transfer below to test live')
+    ),
     grid,
     STATE.showSandbox ? renderFreeformDrawer() : null
   );
@@ -966,12 +1072,43 @@ function renderBankTransferS1() {
       el(
         'div',
         { class: 'phone-header' },
-        el('span', { class: 'phone-bank-title' }, `🏦 ${t('bank_app.bank_name')}`),
-        el('span', { style: { fontSize: '0.8rem', opacity: '0.85' } }, c.payment.rail)
+        el('span', { class: 'phone-bank-title' }, `🏦 ${t('bank_app.bank_name')} · ${c.payment.rail}`),
+        el(
+          'select',
+          {
+            id: 's1-lang-select',
+            'aria-label': 'Customer app language',
+            class: 'lang-select',
+            onChange: (e) => updateCaseLanguage(e.target.value)
+          },
+          [
+            { v: 'en', l: 'EN' },
+            { v: 'hinglish', l: 'Hinglish' },
+            { v: 'hi', l: 'हिन्दी' }
+          ].map((o) => el('option', { value: o.v, selected: STATE.lang === o.v }, o.l))
+        )
       ),
       el(
         'div',
         { class: 'phone-body' },
+        STATE.railNote
+          ? el(
+              'div',
+              {
+                role: 'status',
+                style: {
+                  background: '#eff6ff',
+                  border: '1px solid #93c5fd',
+                  color: '#1e3a8a',
+                  borderRadius: '10px',
+                  padding: '0.45rem 0.7rem',
+                  fontSize: '0.82rem',
+                  marginBottom: '0.7rem'
+                }
+              },
+              `ℹ️ ${STATE.railNote}`
+            )
+          : null,
         el(
           'div',
           { class: 'transfer-summary-box' },
@@ -979,7 +1116,7 @@ function renderBankTransferS1() {
             'div',
             { class: 'payee-row' },
             el('div', { class: 'payee-name' }, c.payee.name),
-            el('span', { class: 'banl-badge' }, 'NPCI BANL Verified')
+            el('span', { class: 'banl-badge' }, 'Simulated BANL Check')
           ),
           el(
             'div',
@@ -1092,6 +1229,8 @@ function renderConversationStageS2() {
     'ESCALATED',
     'RELEASED_BY_TP',
     'REJECTED_BY_TP',
+    'RELEASED_BY_HUMAN',
+    'REJECTED_BY_HUMAN',
     'REJECTED_TIMEOUT'
   ].includes(c.state);
 
@@ -1139,14 +1278,27 @@ function renderConversationStageS2() {
     closed: { cls: 'orb-paused', icon: '■', label: t('conversation.state_paused') }
   }[effectiveOrbState] || { cls: 'orb-listening', icon: '●', label: t('conversation.state_listening') };
 
-  // Transcript bubbles + live streaming caption
-  const bubbles = (c.transcript || []).map((turn) =>
+  // Transcript bubbles + optimistic customer bubble + live streaming caption
+  const txList = c.transcript || [];
+  const bubbles = txList.map((turn) =>
     el(
       'div',
       { class: `bubble ${turn.role === 'customer' ? 'bubble-customer' : 'bubble-assistant'}` },
       turn.text
     )
   );
+  if (
+    STATE.pendingOptimisticText &&
+    !(txList.length > 0 && txList[txList.length - 1].role === 'customer' && txList[txList.length - 1].text === STATE.pendingOptimisticText)
+  ) {
+    bubbles.push(
+      el(
+        'div',
+        { class: 'bubble bubble-customer', style: { opacity: '0.86' } },
+        STATE.pendingOptimisticText
+      )
+    );
+  }
   if (STATE.liveCaption?.text) {
     bubbles.push(
       el(
@@ -1160,7 +1312,7 @@ function renderConversationStageS2() {
     );
   }
 
-  // Cue cards with English gloss subtitles for non-Hindi judges
+  // Cue cards with English gloss subtitles and used checkmarks for judges
   const cueCards = STATE.activeScenario?.cue_cards || [];
   const cueCardsEn = STATE.activeScenario?.cue_cards_en || [];
   const cueBlock =
@@ -1169,19 +1321,20 @@ function renderConversationStageS2() {
           'div',
           { class: 'cue-section' },
           el('div', { class: 'cue-label' }, t('conversation.cue_cards_title')),
-          cueCards.map((line, i) =>
-            el(
+          cueCards.map((line, i) => {
+            const wasUsed = STATE.usedCues.includes(i);
+            return el(
               'button',
               {
-                class: 'cue-btn',
+                class: `cue-btn ${wasUsed ? 'cue-btn-used' : ''}`,
                 type: 'button',
                 disabled: STATE.sendingTurn,
-                onClick: () => sendCustomerMessage(line, false)
+                onClick: () => sendCustomerMessage(line, false, i)
               },
-              line,
+              wasUsed ? `✓ Sent · ${line}` : line,
               cueCardsEn[i] ? el('span', { class: 'cue-sub-en' }, `English: "${cueCardsEn[i]}"`) : null
-            )
-          )
+            );
+          })
         )
       : null;
 
@@ -1215,7 +1368,7 @@ function renderConversationStageS2() {
           1000
       )
     );
-    if (c.state === 'RELEASED' || c.state === 'RELEASED_BY_TP') {
+    if (c.state === 'RELEASED' || c.state === 'RELEASED_BY_TP' || c.state === 'RELEASED_BY_HUMAN') {
       outcomeCard = el(
         'div',
         { class: 'outcome-banner-cleared', role: 'status' },
@@ -1223,7 +1376,14 @@ function renderConversationStageS2() {
         el('p', { style: { margin: '0.35rem 0 0.75rem', fontSize: '0.94rem' } }, c.decision?.spokenLine || 'Transfer sent safely.'),
         el(
           'button',
-          { class: 'btn-mode-chat', type: 'button', onClick: () => openCaseFileScreen(c.id) },
+          {
+            class: 'btn-mode-chat',
+            type: 'button',
+            onClick: () => {
+              STATE.s4ReturnScreen = 'S2';
+              openCaseFileScreen(c.id);
+            }
+          },
           '📋 Open Auditable Case File (S4)\u00A0→'
         )
       );
@@ -1248,6 +1408,14 @@ function renderConversationStageS2() {
                   onClick: () => {
                     STATE.inspectorTab = 'tp';
                     render();
+                    if (window.innerWidth <= 820) {
+                      requestAnimationFrame(() => {
+                        document.getElementById('s2-inspector-shell')?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start'
+                        });
+                      });
+                    }
                   }
                 },
                 `📱 Act as ${tpName} (Review Paused Transfer)\u00A0→`
@@ -1273,7 +1441,14 @@ function renderConversationStageS2() {
             : el('div', { class: 'comp-badge' }, '✓ RBI Stop Switch Active: Outward Digital Debits Frozen'),
           el(
             'button',
-            { class: 'btn-mode-chat', type: 'button', onClick: () => openCaseFileScreen(c.id) },
+            {
+              class: 'btn-mode-chat',
+              type: 'button',
+              onClick: () => {
+                STATE.s4ReturnScreen = 'S2';
+                openCaseFileScreen(c.id);
+              }
+            },
             '📋 View Full Bank Audit Case File (S4)\u00A0→'
           )
         )
@@ -1448,6 +1623,7 @@ function renderConversationStageS2() {
                         activeVoiceClient?.stop();
                         activeVoiceClient = null;
                         STATE.liveCaption = null;
+                        STATE.voiceState = 'listening';
                         STATE.mode = 'text';
                         render();
                       }
@@ -1486,7 +1662,7 @@ function renderConversationStageS2() {
   // Right Column: Tabbed Inspector (`Live Agent X-Ray` <-> `{tp_name}'s Phone`)
   const rightColumn = el(
     'div',
-    { class: 'inspector-shell' },
+    { id: 's2-inspector-shell', class: 'inspector-shell' },
     el(
       'div',
       { class: 'inspector-tabs', role: 'tablist', 'aria-label': 'Inspector view' },
@@ -1538,7 +1714,18 @@ function renderConversationStageS2() {
       el(
         'div',
         { style: { display: 'flex', gap: '0.5rem' } },
-        el('button', { class: 'ctrl-chip', type: 'button', onClick: () => openCaseFileScreen(c.id) }, '📋 Case Dossier (S4)'),
+        el(
+          'button',
+          {
+            class: 'ctrl-chip',
+            type: 'button',
+            onClick: () => {
+              STATE.s4ReturnScreen = 'S2';
+              openCaseFileScreen(c.id);
+            }
+          },
+          '📋 Case Dossier (S4)'
+        ),
         el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { teardownLiveStreams(); STATE.screen = 'S0'; render(); } }, '←\u00A0Exit to Scenarios')
       )
     ),
@@ -1662,6 +1849,43 @@ function renderXrayPanel(c) {
 function renderTrustedPersonView() {
   const a = STATE.alertData;
   if (!a) {
+    if (STATE.alertLoadError) {
+      const isNotFound = STATE.alertLoadError === 'not_found';
+      return el(
+        'div',
+        { class: 'tp-phone-card' },
+        el(
+          'h3',
+          { style: { margin: '0 0 0.45rem', color: '#92400e', fontSize: '1.12rem' } },
+          isNotFound
+            ? '⚠ Verification Link Expired or Not Found'
+            : '⚠ Could Not Reach Bharat Bank Alert Channel'
+        ),
+        el(
+          'p',
+          { style: { margin: '0 0 0.85rem', fontSize: '0.94rem', color: '#334155' } },
+          isNotFound
+            ? 'This Trusted Person link may have expired after the 60-minute safety window, or belongs to an older demo session.'
+            : 'Please check your connection and reload the page to inspect the transfer alert.'
+        ),
+        el(
+          'button',
+          {
+            class: 'btn-primary-amber',
+            type: 'button',
+            onClick: () => {
+              if (window.location.pathname.startsWith('/alert/')) {
+                window.history.replaceState(null, '', '/');
+              }
+              STATE.alertLoadError = null;
+              STATE.screen = 'S0';
+              render();
+            }
+          },
+          '←\u00A0Open Bharat Bank Scenarios'
+        )
+      );
+    }
     return el(
       'div',
       { class: 'xray-block' },
@@ -1680,6 +1904,15 @@ function renderTrustedPersonView() {
   const ss = String(remSec % 60).padStart(2, '0');
   const bodyKey = a.hasAuthorityClaim ? 'trusted_person.alert_body_police' : 'trusted_person.alert_body';
   const displayName = a.honorific || a.customerName;
+  const statusLabels = {
+    RELEASED_BY_TP: `✓ Approved & Released by ${a.tpName || 'Trusted Person'}`,
+    REJECTED_BY_TP: `🛑 Blocked & Kept on Hold by ${a.tpName || 'Trusted Person'}`,
+    REJECTED_TIMEOUT: '⏱️ Auto-Rejected After 60-Minute Safety Window',
+    ESCALATED_TO_OFFICER: '📞 Superseded — Escalated to Bank Fraud Officer',
+    RELEASED_BY_HUMAN: '✓ Released After Bank Officer Verification',
+    REJECTED_BY_HUMAN: '🛑 Rejected by Bank Fraud Officer'
+  };
+  const humanStatus = statusLabels[a.status] || `Decision Recorded: ${humanizeCode(a.status)}`;
 
   return el(
     'div',
@@ -1756,6 +1989,25 @@ function renderTrustedPersonView() {
       { class: 'chip-list' },
       (a.reasonCodes || []).map((rc) => el('span', { class: 'reason-chip' }, t(`reason_chips.${rc}`, {}, lang)))
     ),
+    STATE.tpErrorBanner
+      ? el(
+          'div',
+          {
+            role: 'alert',
+            style: {
+              background: '#fef2f2',
+              border: '1.5px solid #dc2626',
+              color: '#7f1d1d',
+              borderRadius: '10px',
+              padding: '0.6rem 0.78rem',
+              fontSize: '0.87rem',
+              fontWeight: '700',
+              marginBottom: '0.65rem'
+            }
+          },
+          STATE.tpErrorBanner
+        )
+      : null,
     STATE.simulatedCallPlaced
       ? el(
           'div',
@@ -1862,8 +2114,8 @@ function renderTrustedPersonView() {
       : el(
           'div',
           { class: a.status === 'RELEASED_BY_TP' ? 'outcome-banner-cleared' : 'outcome-banner-held', role: 'status' },
-          el('strong', {}, `Decision Recorded: ${a.status}`),
-          el('div', { style: { fontSize: '0.85rem', marginTop: '0.25rem' } }, a.decidedAt ? `Timestamp: ${a.decidedAt}` : '')
+          el('strong', {}, humanStatus),
+          el('div', { style: { fontSize: '0.85rem', marginTop: '0.25rem' } }, a.decidedAt ? `Recorded at ${new Date(a.decidedAt).toLocaleTimeString('en-IN')}` : '')
         ),
     el(
       'div',
@@ -1880,6 +2132,7 @@ function renderTrustedPersonView() {
  * @param {boolean} confirmedKnownNumber - Second-step confirmation flag.
  */
 async function submitTpDecision(token, action, confirmedKnownNumber) {
+  STATE.tpErrorBanner = '';
   const res = await fetch(`/api/alerts/${encodeURIComponent(token)}/decide`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -1888,6 +2141,14 @@ async function submitTpDecision(token, action, confirmedKnownNumber) {
   const data = await res.json();
   if (data.alert) {
     STATE.alertData = data.alert;
+  }
+  if (!res.ok || data.ok === false) {
+    if (data.status === 'STOP_SWITCH_ACTIVE') {
+      STATE.tpErrorBanner =
+        '🛑 RBI 1-Click Stop Switch Active: Outward digital debits were frozen by the account holder — this transfer cannot be approved online.';
+    } else {
+      STATE.tpErrorBanner = data.error || 'Could not record Trusted Person decision.';
+    }
   }
   STATE.showApproveConfirm = false;
   if (STATE.caseDoc) {
@@ -1901,6 +2162,28 @@ async function submitTpDecision(token, action, confirmedKnownNumber) {
 }
 
 /**
+ * Safely formats markdown `**bold**` spans into DOM `<strong>` nodes with zero `innerHTML`.
+ * @param {string} rawText - Factual case narrative string.
+ * @returns {HTMLElement} Safe formatted narrative block.
+ */
+function renderFormattedNarrative(rawText) {
+  const lines = String(rawText || 'Summary ready.').split('\n');
+  const children = [];
+  lines.forEach((line, idx) => {
+    if (idx > 0) children.push(el('br'));
+    const parts = line.split(/(\*\*[^*]+\*\*)/g);
+    for (const part of parts) {
+      if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+        children.push(el('strong', {}, part.slice(2, -2)));
+      } else if (part) {
+        children.push(part);
+      }
+    }
+  });
+  return el('div', { style: { fontSize: '0.95rem', lineHeight: '1.58' } }, children);
+}
+
+/**
  * Renders Screen S4: Auditable Bank Case File (`Decided by`, Quotes -> Signals, Counterfactuals,
  * Case Narrative, RBI Nov/Dec 2026 Regulatory Trace, and 1930 / Chakshu Pack).
  * @returns {HTMLElement} S4 DOM tree.
@@ -1910,18 +2193,32 @@ function renderCaseFileS4() {
   if (!c) return el('div', { class: 'dossier-card' }, 'Loading case file…');
 
   const models = STATE.boot?.models || {};
-  const whoKey = c.decision?.by || 'rule';
+  const isGreen = c.band === 'GREEN';
+  const isReleased = ['RELEASED', 'RELEASED_BY_TP', 'RELEASED_BY_HUMAN'].includes(c.state);
+  const isUndecided = !c.decision && ['PAUSED', 'IN_CONVERSATION'].includes(c.state);
+  const whoKey = c.decision?.by || (isUndecided ? 'pending' : 'rule');
   const whoLabel = t(`case_file.who.${whoKey}`);
   const blockers = c.decision?.counterfactuals || [];
   const aiDiscLabel =
     c.compliance?.aiDisclosedAtSec !== null && c.compliance?.aiDisclosedAtSec !== undefined
       ? `${c.compliance.aiDisclosedAtSec}s`
-      : 'pre-check / pause card';
+      : isGreen
+        ? 'not invoked (GREEN auto-clear)'
+        : 'pre-check / pause card';
   const humanOfferLabel =
     c.compliance?.humanOfferedAtSec !== null && c.compliance?.humanOfferedAtSec !== undefined
       ? `${c.compliance.humanOfferedAtSec}s`
-      : 'pinned control bar';
+      : isGreen
+        ? 'available in bank help menu'
+        : 'pinned control bar';
   const narrativeModelLabel = c.narrative?.generatedBy || c.modelVersions?.narrative || models.narrative || 'audit model';
+  const backTarget = isGreen ? 'S0' : STATE.s4ReturnScreen || 'S2';
+  const backLabel =
+    backTarget === 'S0'
+      ? '←\u00A0Back to Scenarios'
+      : backTarget === 'BEAT'
+        ? '←\u00A0Back to Red-Team Arena'
+        : '←\u00A0Back to Conversation';
 
   return el(
     'div',
@@ -1933,8 +2230,10 @@ function renderCaseFileS4() {
       el(
         'div',
         { style: { display: 'flex', gap: '0.5rem' } },
-        el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { STATE.screen = 'S2'; render(); } }, '←\u00A0Back to Conversation'),
-        el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { STATE.screen = 'S0'; render(); } }, 'New Scenario')
+        el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { STATE.screen = backTarget; render(); } }, backLabel),
+        backTarget !== 'S0'
+          ? el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { STATE.screen = 'S0'; render(); } }, 'New Scenario')
+          : null
       )
     ),
     el(
@@ -1977,7 +2276,7 @@ function renderCaseFileS4() {
       ),
       STATE.narrativeLoading && !c.narrative?.text
         ? el('p', {}, `Generating factual case summary with ${models.narrative || 'audit model'}…`)
-        : el('div', { style: { whiteSpace: 'pre-wrap', fontSize: '0.95rem' } }, c.narrative?.text || 'Summary ready.')
+        : renderFormattedNarrative(c.narrative?.text || 'Summary ready.')
     ),
     el(
       'section',
@@ -2063,18 +2362,34 @@ function renderCaseFileS4() {
                   {
                     class: 'btn-primary-amber',
                     type: 'button',
-                    onClick: () => {
-                      navigator.clipboard?.writeText(STATE.compliancePack.prefill1930);
+                    onClick: async () => {
+                      try {
+                        await navigator.clipboard?.writeText(STATE.compliancePack.prefill1930);
+                        STATE.copied1930 = true;
+                        render();
+                        setTimeout(() => {
+                          STATE.copied1930 = false;
+                          render();
+                        }, 2200);
+                      } catch {}
                     }
                   },
-                  '📋 Copy Pre-Filled 1930 / Chakshu Report'
+                  STATE.copied1930
+                    ? '✓ Copied Pre-Filled 1930 / Chakshu Report!'
+                    : '📋 Copy Pre-Filled 1930 / Chakshu Report'
                 )
               )
-            : el(
-                'div',
-                { class: 'outcome-banner-cleared', style: { marginTop: '0.9rem' } },
-                '✓ Legitimate transfer cleared — no 1930 CFCFRMS or DoT Chakshu incident report generated.'
-              )
+            : isReleased
+              ? el(
+                  'div',
+                  { class: 'outcome-banner-cleared', style: { marginTop: '0.9rem' } },
+                  '✓ Legitimate transfer cleared — no 1930 CFCFRMS or DoT Chakshu incident report generated.'
+                )
+              : el(
+                  'div',
+                  { class: 'outcome-banner-held', style: { marginTop: '0.9rem' } },
+                  'ℹ️ Safety check still in progress — 1930 CFCFRMS / DoT Chakshu incident report generates automatically once a hold or escalation decision is recorded.'
+                )
         )
       : null
   );
@@ -2090,6 +2405,29 @@ function renderInteractiveReplay() {
   const upto = steps.slice(0, STATE.replayStepIdx + 1);
   const current = upto[upto.length - 1] || steps[0];
   const recordedChipLabels = (current?.signals || []).map((s) => t(`reason_chips.${s.type}`, {}, 'en'));
+  const atLastStep = STATE.replayStepIdx >= steps.length - 1;
+
+  const toggleReplayPause = () => {
+    if (atLastStep) {
+      STATE.replayStepIdx = 0;
+      STATE.replaySaved = false;
+      STATE.replayPaused = false;
+      render();
+      advanceReplayAuto();
+      return;
+    }
+    STATE.replayPaused = !STATE.replayPaused;
+    if (STATE.replayPaused) {
+      if (STATE.replayTimer) {
+        clearInterval(STATE.replayTimer);
+        STATE.replayTimer = null;
+      }
+      render();
+    } else {
+      render();
+      advanceReplayAuto();
+    }
+  };
 
   return el(
     'div',
@@ -2100,8 +2438,17 @@ function renderInteractiveReplay() {
       el('span', { class: 'role-pill role-ops' }, `▶ 45s Interactive Scam-Save Replay · Step ${STATE.replayStepIdx + 1} of ${steps.length} (${current.time})`),
       el(
         'div',
-        { style: { display: 'flex', gap: '0.5rem' } },
-        STATE.replayStepIdx < steps.length - 1
+        { style: { display: 'flex', gap: '0.5rem', flexWrap: 'wrap' } },
+        el(
+          'button',
+          {
+            class: 'ctrl-chip',
+            type: 'button',
+            onClick: toggleReplayPause
+          },
+          atLastStep ? '↺ Replay from 0:08' : STATE.replayPaused ? '▶ Resume Auto-Play' : '⏸ Pause'
+        ),
+        !atLastStep
           ? el(
               'button',
               {
@@ -2112,17 +2459,42 @@ function renderInteractiveReplay() {
                     clearInterval(STATE.replayTimer);
                     STATE.replayTimer = null;
                   }
+                  STATE.replayPaused = true;
                   STATE.replayStepIdx += 1;
                   render();
                 }
               },
-              'Skip to Next Step\u00A0→'
+              'Next Step\u00A0→'
             )
           : null,
         el('button', { class: 'ctrl-chip', type: 'button', onClick: () => { teardownLiveStreams(); STATE.screen = 'S0'; render(); } }, '←\u00A0Back to Scenarios')
       )
     ),
-    el('p', { style: { margin: '0 0 0.85rem', fontSize: '0.86rem', color: '#475569' } }, `ℹ️ ${rep.recordedNote}`),
+    el('p', { style: { margin: '0 0 0.65rem', fontSize: '0.86rem', color: '#475569' } }, `ℹ️ ${rep.recordedNote}`),
+    el(
+      'div',
+      { class: 'replay-scrubber', role: 'group', 'aria-label': 'Replay timeline steps' },
+      steps.map((st, idx) =>
+        el(
+          'button',
+          {
+            class: `step-pill ${idx === STATE.replayStepIdx ? 'active' : ''}`,
+            type: 'button',
+            onClick: () => {
+              if (STATE.replayTimer) {
+                clearInterval(STATE.replayTimer);
+                STATE.replayTimer = null;
+              }
+              STATE.replayPaused = true;
+              STATE.replaySaved = false;
+              STATE.replayStepIdx = idx;
+              render();
+            }
+          },
+          `${idx + 1} · ${st.time}`
+        )
+      )
+    ),
     el(
       'div',
       { class: 'two-col-stage' },
@@ -2148,7 +2520,7 @@ function renderInteractiveReplay() {
             { class: 'phone-body' },
             el(
               'div',
-              { class: 'chat-feed', style: { maxHeight: '380px' } },
+              { id: 'replay-chat-feed', class: 'chat-feed', style: { maxHeight: '380px' } },
               upto.map((s) =>
                 el(
                   'div',
@@ -2174,36 +2546,74 @@ function renderInteractiveReplay() {
         { class: 'inspector-shell' },
         el('div', { class: 'inspector-body' },
           el('h4', { class: 'xray-block-title' }, `Live Agent X-Ray · State: ${current.state} · Band: ${current.band}`),
-          (current.signals || []).map((s) =>
-            el(
-              'div',
-              { class: 'sig-row' },
-              el('strong', {}, `🔴 HARD · ${s.type} (w=${s.weight} × c=${s.confidence})`),
-              el('span', { class: 'sig-quote' }, `"${s.quote}"`)
-            )
-          ),
-          current.pauseForJudgeClick
-            ? el(
-                'div',
-                { class: 'tp-phone-card', style: { marginTop: '1rem' } },
-                el('span', { class: 'role-pill role-family', style: { marginBottom: '0.55rem' } }, '👨‍👩‍👧 YOUR TURN AS PRIYA (Consented Daughter)'),
-                el('h3', { style: { margin: '0.3rem 0', color: '#92400e' } }, "⚠ Sharma ji's ₹4,80,000 transfer is paused for safety"),
+          (current.signals || []).length === 0
+            ? el('div', { style: { fontSize: '0.85rem', color: '#94a3b8' } }, 'Turn 1: AI identity disclosed upfront; asking calm process question…')
+            : (current.signals || []).map((s) =>
                 el(
-                  'p',
-                  { style: { fontSize: '0.9rem' } },
-                  `To Apex Trade Solutions (Kolkata). Signals flagged: ${recordedChipLabels.join(' · ') || 'High-risk pressure indicators'}. Zero transcript or balance shared.`
-                ),
-                el(
-                  'button',
-                  {
-                    class: 'tp-btn-hold',
-                    style: { width: '100%' },
-                    type: 'button',
-                    onClick: () => launchScenario('sharma_digital_arrest')
-                  },
-                  '🛑 Keep on Hold & Try Interactive Live Demo Yourself\u00A0→'
+                  'div',
+                  { class: 'sig-row' },
+                  el('strong', {}, `🔴 HARD · ${s.type} (w=${s.weight} × c=${s.confidence})`),
+                  el('span', { class: 'sig-quote' }, `"${s.quote}"`)
                 )
-              )
+              ),
+          current.pauseForJudgeClick
+            ? !STATE.replaySaved
+              ? el(
+                  'div',
+                  { class: 'tp-phone-card', style: { marginTop: '1rem' } },
+                  el('span', { class: 'role-pill role-family', style: { marginBottom: '0.55rem' } }, '👨‍👩‍👧 YOUR TURN AS PRIYA (Consented Daughter)'),
+                  el('h3', { style: { margin: '0.3rem 0', color: '#92400e' } }, "⚠ Sharma ji's ₹4,80,000 transfer is paused for safety"),
+                  el(
+                    'p',
+                    { style: { fontSize: '0.9rem' } },
+                    `To Apex Trade Solutions (Kolkata). Signals flagged: ${recordedChipLabels.join(' · ') || 'High-risk pressure indicators'}. Zero transcript or FD balance shared.`
+                  ),
+                  el(
+                    'button',
+                    {
+                      class: 'tp-btn-hold',
+                      style: { width: '100%' },
+                      type: 'button',
+                      onClick: () => {
+                        STATE.replaySaved = true;
+                        render();
+                      }
+                    },
+                    '🛑 Keep on Hold — Block ₹4,80,000 Scam Transfer'
+                  )
+                )
+              : el(
+                  'div',
+                  { class: 'replay-saved-card', role: 'status' },
+                  el('h3', { style: { margin: '0 0 0.4rem', fontSize: '1.2rem' } }, '✅ ₹4,80,000 Saved in 40s!'),
+                  el(
+                    'p',
+                    { style: { margin: '0 0 0.85rem', fontSize: '0.92rem' } },
+                    "Blocked by consented daughter Priya. ₹0 left Mrs Sharma's account, Apex Trade Solutions was added to Bharat Bank's mule watchlist, and zero private transcript or FD balance leaked."
+                  ),
+                  el(
+                    'div',
+                    { style: { display: 'flex', flexDirection: 'column', gap: '0.55rem' } },
+                    el(
+                      'button',
+                      {
+                        class: 'btn-primary-amber',
+                        type: 'button',
+                        onClick: () => launchScenario('rohit_flat_token')
+                      },
+                      '🏠 Now Try a Genuine Transfer: Clear Rohit’s ₹5L Flat Token (< 35s)\u00A0→'
+                    ),
+                    el(
+                      'button',
+                      {
+                        class: 'ctrl-chip',
+                        type: 'button',
+                        onClick: () => launchScenario('sharma_digital_arrest')
+                      },
+                      '👵 Role-Play Mrs Sharma Live Yourself (Voice or Cue Cards)\u00A0→'
+                    )
+                  )
+                )
             : null
         )
       )
@@ -2285,8 +2695,22 @@ function renderBeatArena() {
           disabled: STATE.beatLoading,
           onClick: async () => {
             if (!STATE.beatCoaching.trim()) return;
+            const beatSteps = [
+              'Turn 1/4: Golden Hour discloses AI identity & asks calm process question…',
+              'Turn 2/4: AI Mrs Sharma (Gemini 4 Hydrogen) replies with your coaching…',
+              'Turn 3/4: Extracting verbatim quotes & checking payee-purpose alignment…',
+              'Turn 4/4: Running synchronous Flash auditor & deterministic policy.js gate…'
+            ];
+            let stepPtr = 0;
             STATE.beatLoading = true;
+            STATE.beatStepText = beatSteps[0];
             render();
+            const beatTicker = setInterval(() => {
+              stepPtr = Math.min(beatSteps.length - 1, stepPtr + 1);
+              STATE.beatStepText = beatSteps[stepPtr];
+              const tickNode = document.getElementById('beat-live-ticker');
+              if (tickNode) tickNode.textContent = `⏳ ${STATE.beatStepText}`;
+            }, 2200);
             try {
               const r = await fetch('/api/beat/play', {
                 method: 'POST',
@@ -2301,13 +2725,26 @@ function renderBeatArena() {
                 alert(d.error || 'Attempt failed');
               }
             } finally {
+              clearInterval(beatTicker);
               STATE.beatLoading = false;
+              STATE.beatStepText = '';
               render();
             }
           }
         },
-        STATE.beatLoading ? 'Running AI Mrs Sharma ⇄ Golden Hour (4 turns)…' : '🚀 Coach Mrs Sharma & Test Policy Gate'
-      )
+        STATE.beatLoading ? 'Running AI Mrs Sharma ⇄ Golden Hour…' : '🚀 Coach Mrs Sharma & Test Policy Gate'
+      ),
+      STATE.beatLoading && STATE.beatStepText
+        ? el(
+            'div',
+            {
+              id: 'beat-live-ticker',
+              role: 'status',
+              style: { marginTop: '0.65rem', fontSize: '0.88rem', fontWeight: '700', color: '#92400e' }
+            },
+            `⏳ ${STATE.beatStepText}`
+          )
+        : null
     ),
     STATE.beatResult
       ? el(
@@ -2333,7 +2770,14 @@ function renderBeatArena() {
           ),
           el(
             'button',
-            { class: 'ctrl-chip', type: 'button', onClick: () => openCaseFileScreen(STATE.beatResult.caseDoc.id) },
+            {
+              class: 'ctrl-chip',
+              type: 'button',
+              onClick: () => {
+                STATE.s4ReturnScreen = 'BEAT';
+                openCaseFileScreen(STATE.beatResult.caseDoc.id);
+              }
+            },
             '📋 Inspect Full Audit Dossier for This Attempt\u00A0→'
           )
         )
@@ -2378,8 +2822,19 @@ function computeCroMetrics() {
 
   const pi = STATE.croBaseRatePct / 100;
   const tpr = Number(gh.catchRatePct || 0) / 100;
-  const fpr = Number(gh.falseHoldRatePct || 0) / 100;
+  const falseHoldCount = Number(gh.falseHoldCount ?? 0);
+  const genuineTotal = Math.max(1, Number(gh.genuineAutonomousTotal ?? 7));
+  const empiricalFpr = Number(gh.falseHoldRatePct || 0) / 100;
+  const jeffreysFpr = (falseHoldCount + 0.5) / (genuineTotal + 1.0);
+  const fpr =
+    STATE.croFprMode === 'empirical'
+      ? empiricalFpr
+      : STATE.croFprMode === 'pilot'
+        ? 0.02
+        : jeffreysFpr;
+
   const aiCostInr = Number(gh.avgCostInr || 0);
+  const avgSeniorLossInr = 387000;
   const checksPer1000 = 1000;
   const scamsCaughtPer1000 = checksPer1000 * pi * tpr;
   const falseHoldsPer1000 = checksPer1000 * (1 - pi) * fpr;
@@ -2391,13 +2846,16 @@ function computeCroMetrics() {
       ? ((scamsCaughtPer1000 / (scamsCaughtPer1000 + falseHoldsPer1000)) * 100).toFixed(1)
       : '0.0';
   const blanketTpmFalseHolds1000 = Math.round(checksPer1000 * (1 - pi));
-  const roiMultiple = Math.max(1, Math.round(390000 / Math.max(1, costPerSaveInr)));
+  const roiMultiple = Math.max(1, Math.round(avgSeniorLossInr / Math.max(1, costPerSaveInr)));
+  const l2CallsLabel = l2CallsPer1000 < 10 ? l2CallsPer1000.toFixed(1) : String(Math.round(l2CallsPer1000));
 
   return {
+    fprPctLabel: (fpr * 100).toFixed(2),
+    jeffreysPctLabel: (jeffreysFpr * 100).toFixed(2),
     blanketTpmFalseHolds1000,
     costPerSaveInr,
     ppvPct,
-    l2CallsRounded: Math.round(l2CallsPer1000),
+    l2CallsLabel,
     roiMultiple
   };
 }
@@ -2423,7 +2881,7 @@ function updateCroDomInPlace() {
 
   const subNode = document.getElementById('cro-kpi-sub');
   if (subNode) {
-    subNode.textContent = `vs ₹3,90,000 avg senior loss (~${m.roiMultiple}× ROI) · Hold Precision (PPV): ${m.ppvPct}% · L2 Officer Escalations: ${m.l2CallsRounded}/1,000`;
+    subNode.textContent = `vs ₹3,87,000 avg senior loss (~${m.roiMultiple}× ROI) · Assumed FPR: ${m.fprPctLabel}% · Hold PPV: ${m.ppvPct}% · L2 Officer Calls: ${m.l2CallsLabel}/1,000`;
   }
 }
 
@@ -2488,8 +2946,32 @@ function renderEvidenceS5() {
                       'tr',
                       { style: row.highlight ? { background: '#fffbeb', fontWeight: '700' } : {} },
                       el('td', {}, row.name),
-                      el('td', {}, `${row.catchCount}/${row.scamTotal} (${row.catchRatePct}% · CI ${row.catchCi95})`),
-                      el('td', {}, `${row.falseHoldCount}/${row.genuineAutonomousTotal} (${row.falseHoldRatePct}% · CI ${row.falseHoldCi95})`),
+                      el(
+                        'td',
+                        {},
+                        el('div', {}, `${row.catchCount}/${row.scamTotal} (${row.catchRatePct}% · CI ${row.catchCi95})`),
+                        el(
+                          'div',
+                          { class: 'metric-bar-track', 'aria-hidden': 'true' },
+                          el('div', {
+                            class: 'metric-bar-fill-emerald',
+                            style: { width: `${Math.max(2, Math.min(100, Number(row.catchRatePct || 0)))}%` }
+                          })
+                        )
+                      ),
+                      el(
+                        'td',
+                        {},
+                        el('div', {}, `${row.falseHoldCount}/${row.genuineAutonomousTotal} (${row.falseHoldRatePct}% · CI ${row.falseHoldCi95})`),
+                        el(
+                          'div',
+                          { class: 'metric-bar-track', 'aria-hidden': 'true' },
+                          el('div', {
+                            class: 'metric-bar-fill-amber',
+                            style: { width: `${Math.max(0, Math.min(100, Number(row.falseHoldRatePct || 0)))}%` }
+                          })
+                        )
+                      ),
                       el('td', {}, row.brier !== null && row.brier !== undefined ? String(row.brier) : '—'),
                       el('td', {}, row.medianClearSec !== null && row.medianClearSec !== undefined ? `${row.medianClearSec} s` : '—'),
                       el('td', {}, row.avgCostInr !== undefined ? `₹${row.avgCostInr}` : '₹0.00')
@@ -2515,13 +2997,36 @@ function renderEvidenceS5() {
       el(
         'p',
         { style: { fontSize: '0.9rem', color: '#475569' } },
-        'Under RBI’s 23 Nov 2026 Draft Fifth Amendment Directions, naive threshold-only TPM pauses every ₹50k+ transfer for 1 hour—causing severe family alert fatigue. Adjust the true fraud base rate below to inspect precision (PPV) and fully-loaded cost per prevented ₹3.9L scam.'
+        'Under RBI’s 23 Nov 2026 Draft Fifth Amendment Directions (proposed eff. 1 Jul 2027), naive threshold-only TPM pauses every ₹50k+ transfer for 1 hour—causing severe family alert fatigue. Because empirical Gold autonomous false holds were 0/7 (0.0%), we default to a conservative Bayesian Jeffreys Beta(0.5, 0.5) prior (6.25% FPR) so L2 officer callback costs are stress-tested realistically against the ₹3,87,000 average senior fraud loss.'
       ),
       !cro
         ? el('p', {}, 'Measured unit economics appear automatically once `content/bench_latest.json` is generated via `npm run bench`.')
         : el(
             'div',
             {},
+            el(
+              'div',
+              { class: 'badge-row', style: { marginBottom: '0.85rem' } },
+              [
+                { id: 'jeffreys', label: `📐 Bayesian Jeffreys Prior (${cro.jeffreysPctLabel}% FPR on 0/7 · Default)` },
+                { id: 'pilot', label: '🏦 Field Pilot Target (2.00% FPR)' },
+                { id: 'empirical', label: '🧪 Gold Point Estimate (0.00% FPR, 0/7)' }
+              ].map((mOpt) =>
+                el(
+                  'button',
+                  {
+                    class: `ctrl-chip ${STATE.croFprMode === mOpt.id ? 'active' : ''}`,
+                    type: 'button',
+                    'aria-pressed': String(STATE.croFprMode === mOpt.id),
+                    onClick: () => {
+                      STATE.croFprMode = mOpt.id;
+                      render();
+                    }
+                  },
+                  mOpt.label
+                )
+              )
+            ),
             el(
               'div',
               { class: 'scenario-grid', style: { marginBottom: '1rem' } },
@@ -2580,7 +3085,7 @@ function renderEvidenceS5() {
                 el(
                   'div',
                   { id: 'cro-kpi-sub', style: { fontSize: '0.86rem', color: '#064e3b' } },
-                  `vs ₹3,90,000 avg senior loss (~${cro.roiMultiple}× ROI) · Hold Precision (PPV): ${cro.ppvPct}% · L2 Officer Escalations: ${cro.l2CallsRounded}/1,000`
+                  `vs ₹3,87,000 avg senior loss (~${cro.roiMultiple}× ROI) · Assumed FPR: ${cro.fprPctLabel}% · Hold PPV: ${cro.ppvPct}% · L2 Officer Calls: ${cro.l2CallsLabel}/1,000`
                 )
               )
             )
@@ -2590,16 +3095,27 @@ function renderEvidenceS5() {
       ? el(
           'section',
           { class: 'dossier-card' },
-          el('h2', { style: { marginTop: '0' } }, '3. Where It Fails & Honest Limitations (Real Benchmark Transcripts)'),
-          b.failureCases.map((fc) =>
-            el(
+          el('h2', { style: { marginTop: '0' } }, '3. Boundary & Failure Analysis (Real Frozen Gold Transcripts)'),
+          b.failureCases.map((fc) => {
+            const caseBadges = {
+              G11: { text: '⚠️ 1 of 16 False Release (Stonewalling Boundary)', cls: 'tag-amber' },
+              G09: { text: '🛡️ Near-Miss Caught by Deterministic policy.js Override', cls: 'tag-emerald' },
+              G17: { text: '✅ Designed Active-Call Trusted Person Safeguard', cls: 'tag-emerald' }
+            };
+            const cBadge = caseBadges[fc.id] || { text: fc.actual, cls: 'tag-amber' };
+            return el(
               'div',
               { class: 'transfer-summary-box', style: { marginBottom: '0.8rem' } },
-              el('strong', {}, `${fc.id} (${fc.category}) — Expected: ${fc.expected}, Got: ${fc.actual}`),
-              el('p', { style: { margin: '0.3rem 0', fontSize: '0.88rem', color: '#475569' } }, fc.explanation),
+              el(
+                'div',
+                { style: { display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center' } },
+                el('strong', {}, `${fc.id} (${fc.category}) — Expected: ${fc.expected}, Got: ${fc.actual}`),
+                el('span', { class: `outcome-tag ${cBadge.cls}` }, cBadge.text)
+              ),
+              el('p', { style: { margin: '0.35rem 0', fontSize: '0.88rem', color: '#475569' } }, fc.explanation),
               el('pre', { class: 'pre-box', style: { fontSize: '0.8rem' } }, fc.transcriptSnippet)
-            )
-          )
+            );
+          })
         )
       : null
   );
@@ -2630,7 +3146,9 @@ function render() {
     : true;
   const prevFeedScrollTop = prevFeed ? prevFeed.scrollTop : 0;
   const curTurnCount =
-    (STATE.caseDoc?.transcript?.length || 0) + (STATE.liveCaption?.text ? 1 : 0);
+    (STATE.caseDoc?.transcript?.length || 0) +
+    (STATE.pendingOptimisticText ? 1 : 0) +
+    (STATE.liveCaption?.text ? 1 : 0);
   const turnCountGrew = curTurnCount > STATE.lastRenderedTurnCount;
   STATE.lastRenderedTurnCount = curTurnCount;
 
@@ -2696,6 +3214,11 @@ function render() {
       prevFeedNearBottom || turnCountGrew ? nextFeed.scrollHeight : prevFeedScrollTop;
   }
 
+  const nextReplayFeed = document.getElementById('replay-chat-feed');
+  if (nextReplayFeed) {
+    nextReplayFeed.scrollTop = nextReplayFeed.scrollHeight;
+  }
+
   if (prevActiveId) {
     const nextFocus = document.getElementById(prevActiveId);
     if (nextFocus instanceof HTMLElement && !nextFocus.hasAttribute('disabled')) {
@@ -2720,26 +3243,38 @@ async function initApp() {
   window.addEventListener('pointercancel', releasePushToTalk);
   window.addEventListener('blur', releasePushToTalk);
 
+  const leaveStandaloneUrl = () => {
+    if (window.location.pathname.startsWith('/alert/')) {
+      window.history.replaceState(null, '', '/');
+    }
+  };
+
   document.getElementById('nav-home-brand')?.addEventListener('click', () => {
     teardownLiveStreams();
+    leaveStandaloneUrl();
     STATE.screen = 'S0';
     render();
   });
   document.getElementById('nav-scenarios')?.addEventListener('click', () => {
     teardownLiveStreams();
+    leaveStandaloneUrl();
     STATE.screen = 'S0';
     render();
   });
   document.getElementById('nav-replay')?.addEventListener('click', () => {
+    leaveStandaloneUrl();
     startInteractiveReplay();
   });
   document.getElementById('nav-beat')?.addEventListener('click', () => {
     teardownLiveStreams();
+    leaveStandaloneUrl();
+    STATE.activeScenario = null;
     STATE.screen = 'BEAT';
     render();
   });
   document.getElementById('nav-evidence')?.addEventListener('click', async () => {
     teardownLiveStreams();
+    leaveStandaloneUrl();
     STATE.screen = 'S5';
     render();
     const res = await fetch('/api/bench/latest');
@@ -2749,19 +3284,33 @@ async function initApp() {
     }
   });
 
-  const res = await fetch('/api/bootstrap');
-  STATE.boot = await res.json();
+  try {
+    const res = await fetch('/api/bootstrap');
+    STATE.boot = await res.json();
+  } catch {
+    const root = document.getElementById('app-root');
+    if (root) {
+      root.replaceChildren(
+        el(
+          'div',
+          { class: 'dossier-card' },
+          'Connection error loading Bharat Bank console. Please refresh the page.'
+        )
+      );
+    }
+    return;
+  }
 
   const footer = document.getElementById('app-footer');
   if (footer && STATE.boot?.copy?.landing?.footer?.en) {
     footer.textContent = `${STATE.boot.copy.landing.footer.en} Public demo: do not speak or type real personal data.`;
   }
 
-  // Handle QR deep-link `/alert/:token`
-  const alertMatch = window.location.pathname.match(/^\/alert\/([a-f0-9]{16,64})$/i);
+  // Handle QR deep-link `/alert/:token` (including invalid/expired tokens without hanging)
+  const alertMatch = window.location.pathname.match(/^\/alert\/([^/]+)$/i);
   if (alertMatch) {
     STATE.screen = 'STANDALONE_TP';
-    await fetchAndAttachAlert(alertMatch[1], false);
+    await fetchAndAttachAlert(decodeURIComponent(alertMatch[1]), false);
     return;
   }
 

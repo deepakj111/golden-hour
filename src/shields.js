@@ -1,18 +1,18 @@
 /**
  * @file src/shields.js
- * @description Security headers (strict CSP with `worker-src 'self'`), Cloud Run GFE-aware
- * client IP extraction (rightmost `X-Forwarded-For` hop), bounded LRU rate limiters, and
- * visitor session cookie management.
+ * @description Security headers (strict CSP with `worker-src 'self'`), same-origin CSRF
+ * mutation guard, Cloud Run GFE-aware client IP extraction (rightmost `X-Forwarded-For` hop),
+ * two-tier (`gh_sid` session + corporate-NAT IP) sliding-window rate limiters, and visitor cookies.
  */
 
 import crypto from 'node:crypto';
 import { CONFIG } from './config.js';
 
 const ipBuckets = new Map();
-const MAX_IP_BUCKET_KEYS = 10000;
+const MAX_IP_BUCKET_KEYS = 12000;
 
 /**
- * Periodically prunes expired IP sliding-window entries so memory stays bounded.
+ * Periodically prunes expired IP/session sliding-window entries so memory stays bounded.
  */
 setInterval(() => {
   const cutoff = Date.now() - 3600_000;
@@ -45,25 +45,29 @@ export function getClientIp(req) {
 }
 
 /**
- * Checks and records a per-IP sliding-window action against an hourly limit.
- * @param {string} bucketName - Logical action name ('voice' | 'cases' | 'turns' | 'narrative' | 'beat').
- * @param {string} ip - Client IP address.
- * @param {number} maxPerHour - Maximum allowed events per rolling 60 minutes.
- * @returns {{ allowed: boolean, remaining: number }} Rate-limit check result.
+ * Reads an existing `gh_sid` visitor session cookie without setting a new header.
+ * @param {import('node:http').IncomingMessage | import('express').Request | null} req - HTTP/WS request.
+ * @returns {string|null} Visitor session ID if present and valid.
  */
-export function checkIpRateLimit(bucketName, ip, maxPerHour) {
-  if (CONFIG.useMemoryStore && process.env.GOLDEN_HOUR_ENFORCE_RATE_IN_TEST !== '1') {
-    return { allowed: true, remaining: maxPerHour };
-  }
-  const now = Date.now();
-  const cutoff = now - 3600_000;
-  const key = `${bucketName}:${ip}`;
+export function readVisitorSessionCookie(req) {
+  const rawCookie = String(req?.headers?.cookie || '');
+  const match = rawCookie.match(/(?:^|;\s*)gh_sid=([a-f0-9]{16,32})/i);
+  return match ? match[1] : null;
+}
 
+/**
+ * Evaluates and records a single bucket key against a rolling 60-minute limit.
+ * @param {string} key - Composite bucket key.
+ * @param {number} maxPerHour - Rolling hourly cap.
+ * @param {number} now - Current timestamp in ms.
+ * @returns {{ allowed: boolean, remaining: number }} Bucket check result.
+ */
+function checkSingleBucket(key, maxPerHour, now) {
+  const cutoff = now - 3600_000;
   if (!ipBuckets.has(key) && ipBuckets.size >= MAX_IP_BUCKET_KEYS) {
     const oldestKey = ipBuckets.keys().next().value;
     if (oldestKey) ipBuckets.delete(oldestKey);
   }
-
   const list = (ipBuckets.get(key) || []).filter((t) => t > cutoff);
   if (list.length >= maxPerHour) {
     ipBuckets.set(key, list);
@@ -75,6 +79,29 @@ export function checkIpRateLimit(bucketName, ip, maxPerHour) {
 }
 
 /**
+ * Checks and records a two-tier sliding-window rate limit: enforces a generous corporate-NAT
+ * per-IP ceiling plus an optional per-visitor-session (`gh_sid`) cap so multiple judges
+ * sharing one office egress IP never lock each other out.
+ * @param {string} bucketName - Logical action name ('voice' | 'cases' | 'turns' | 'narrative' | 'beat').
+ * @param {string} ip - Client IP address.
+ * @param {number} maxPerHour - Corporate-NAT per-IP rolling hourly cap.
+ * @param {{ req?: any, sidMaxPerHour?: number }} [opts={}] - Optional request for `gh_sid` sub-bucketing.
+ * @returns {{ allowed: boolean, remaining: number }} Rate-limit check result.
+ */
+export function checkIpRateLimit(bucketName, ip, maxPerHour, opts = {}) {
+  if (CONFIG.useMemoryStore && process.env.GOLDEN_HOUR_ENFORCE_RATE_IN_TEST !== '1') {
+    return { allowed: true, remaining: maxPerHour };
+  }
+  const now = Date.now();
+  const sid = opts.req ? readVisitorSessionCookie(opts.req) : null;
+  if (sid && opts.sidMaxPerHour) {
+    const sidCheck = checkSingleBucket(`${bucketName}:sid:${ip}:${sid}`, opts.sidMaxPerHour, now);
+    if (!sidCheck.allowed) return sidCheck;
+  }
+  return checkSingleBucket(`${bucketName}:${ip}`, maxPerHour, now);
+}
+
+/**
  * Reads or issues a lightweight random `gh_sid` visitor session cookie so public watchlist
  * demonstrations stay isolated per judge browser session without login.
  * @param {import('express').Request} req - Express request.
@@ -82,9 +109,8 @@ export function checkIpRateLimit(bucketName, ip, maxPerHour) {
  * @returns {string} Sanitized visitor session token.
  */
 export function getOrSetVisitorSession(req, res) {
-  const rawCookie = String(req.headers.cookie || '');
-  const match = rawCookie.match(/(?:^|;\s*)gh_sid=([a-f0-9]{16,32})/i);
-  if (match) return match[1];
+  const existing = readVisitorSessionCookie(req);
+  if (existing) return existing;
 
   const sid = crypto.randomBytes(12).toString('hex');
   res.setHeader(
@@ -96,12 +122,12 @@ export function getOrSetVisitorSession(req, res) {
 
 /**
  * Express middleware applying strict Content-Security-Policy (no `'unsafe-inline'`, explicit
- * `worker-src 'self'` for AudioWorklet) and baseline security headers.
- * @param {import('express').Request} _req - Express request.
+ * `worker-src 'self'` for AudioWorklet), baseline security headers, and cross-site mutation CSRF protection.
+ * @param {import('express').Request} req - Express request.
  * @param {import('express').Response} res - Express response.
  * @param {import('express').NextFunction} next - Next callback.
  */
-export function securityHeadersMiddleware(_req, res, next) {
+export function securityHeadersMiddleware(req, res, next) {
   res.setHeader(
     'Content-Security-Policy',
     [
@@ -120,5 +146,27 @@ export function securityHeadersMiddleware(_req, res, next) {
   );
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
+  if (['POST', 'PATCH', 'PUT', 'DELETE'].includes(req.method)) {
+    const secFetchSite = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+    if (secFetchSite === 'cross-site') {
+      res.status(403).json({ error: 'Cross-site state mutation blocked' });
+      return;
+    }
+    const origin = req.headers.origin;
+    const host = req.get('host');
+    if (origin && host) {
+      try {
+        if (new URL(String(origin)).host !== host) {
+          res.status(403).json({ error: 'Cross-origin request blocked' });
+          return;
+        }
+      } catch {
+        res.status(403).json({ error: 'Malformed Origin header' });
+        return;
+      }
+    }
+  }
+
   next();
 }

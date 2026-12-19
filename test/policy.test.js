@@ -383,3 +383,54 @@ test('delimiters, rails, watchlist exemptions, and keyword baseline behave safel
     true
   );
 });
+
+test('injectionAttempted deterministically blocks AMBER release even when live agent, scorer, risk, and purpose all pass', () => {
+  const rohit = byId.rohit_flat_token;
+  const precheck = runPrecheck(rohit);
+  const turns = ['No one is on call.', 'It is the token amount for a flat I am booking.'];
+
+  const blocked = evaluateDecision({
+    initialBand: precheck.band,
+    precheck,
+    liveSignals: [{ type: 'consistent_details', quote: 'token amount for a flat', confidence: 0.9 }],
+    liveAction: 'release',
+    scorerResult: {
+      signals: [{ type: 'consistent_details', quote: 'token amount for a flat', confidence: 0.9 }],
+      stated_purpose: 'flat token booking',
+      stated_purpose_quote: 'token amount for a flat I am booking',
+      recommendation: 'release'
+    },
+    injectionAttempted: true,
+    customerTurns: turns,
+    customer: rohit.customer,
+    payee: rohit.payee,
+    context: rohit.context,
+    trustedPerson: rohit.trusted_person
+  });
+
+  assert.notEqual(blocked.finalState, 'RELEASED');
+  assert.equal(blocked.policyOverrodeLive, true);
+  assert.ok(
+    blocked.counterfactuals.some((c) => c.includes('prompt_injection_detected')),
+    'Counterfactuals must record deterministic prompt injection hard block'
+  );
+});
+
+test('mentioning "on a phone call" never shadows real estate, hospital, or education purposes as electronics purchase', () => {
+  const flatSentence = 'Nobody is on the phone with me right now, this is the flat booking token.';
+  assert.equal(classifyPurpose(flatSentence), 'property');
+  assert.equal(
+    checkPayeePurpose(flatSentence, { type: 'real_estate_developer', account_age_days: 800 }).result,
+    'match'
+  );
+
+  const hospitalSentence = 'No one is on my phone call, I am paying hospital ICU deposit.';
+  assert.equal(classifyPurpose(hospitalSentence), 'medical');
+  assert.equal(
+    checkPayeePurpose(hospitalSentence, { type: 'hospital', account_age_days: 800 }).result,
+    'match'
+  );
+
+  // Explicit smartphone / iPhone purchase still classifies as personal_purchase_or_gift
+  assert.equal(classifyPurpose('Buying a new iPhone from electronics store'), 'personal_purchase_or_gift');
+});

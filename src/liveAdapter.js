@@ -66,17 +66,15 @@ function pcm16Base64Rms(base64) {
 export function isAllowedWsOrigin(req) {
   const origin = req.headers.origin;
   const hostHeader = String(req.headers.host || '').trim();
+  const isLocalHost = hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
   if (!origin) {
-    return hostHeader.startsWith('localhost') || hostHeader.startsWith('127.0.0.1');
+    return isLocalHost;
   }
   try {
     const parsed = new URL(origin);
     if (!hostHeader) return false;
-    return (
-      parsed.host === hostHeader ||
-      parsed.hostname === 'localhost' ||
-      parsed.hostname === '127.0.0.1'
-    );
+    if (parsed.host === hostHeader) return true;
+    return isLocalHost && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
   } catch {
     return false;
   }
@@ -170,12 +168,12 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
   };
 
   /**
-   * Flushes accumulated customer speech transcription into the case audit trail.
+   * Persists a snapshotted customer speech string into the case audit trail.
+   * @param {string} snapText - Customer utterance text.
    * @returns {Promise<void>}
    */
-  const flushPendingUserTurn = async () => {
-    const text = pendingUserTranscript.trim();
-    pendingUserTranscript = '';
+  const persistUserTurn = async (snapText) => {
+    const text = String(snapText || '').trim();
     notifyUserTranscriptWaiters();
     if (text) {
       const updated = await appendTranscriptTurn(caseId, 'customer', text, { source: 'voice' });
@@ -184,13 +182,13 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
   };
 
   /**
-   * Flushes accumulated assistant speech transcription into the case audit trail.
+   * Persists a snapshotted assistant speech string into the case audit trail.
+   * @param {string} snapText - Assistant utterance text.
    * @param {number|null} [latencyMs=null] - Measured speech-end-to-first-audio latency.
    * @returns {Promise<void>}
    */
-  const flushPendingAssistantTurn = async (latencyMs = null) => {
-    const text = pendingAssistantTranscript.trim();
-    pendingAssistantTranscript = '';
+  const persistAssistantTurn = async (snapText, latencyMs = null) => {
+    const text = String(snapText || '').trim();
     if (text) {
       const updated = await appendTranscriptTurn(caseId, 'assistant', text, {
         source: 'voice',
@@ -238,6 +236,10 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     }
   }, 20000);
 
+  // Register close/error handlers immediately so early disconnects during upstream handshake never leak locks
+  browserWs.on('close', () => cleanupSession());
+  browserWs.on('error', () => cleanupSession());
+
   /**
    * Handles incoming Vertex `LiveServerMessage` frames: processes wire-immediate audio,
    * captions, and interrupts synchronously, and enqueues Firestore/tool mutations in order.
@@ -256,9 +258,15 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     const sc = msg.serverContent;
     if (sc) {
       if (sc.interrupted === true) {
+        const partialSpoken = pendingAssistantTranscript.trim();
+        const capturedLat = pendingTurnLatencyMs;
         pendingAssistantTranscript = '';
+        pendingTurnLatencyMs = null;
         awaitingFirstAudioForTurn = false;
         assistantSpeaking = false;
+        if (partialSpoken) {
+          enqueueSerial(() => persistAssistantTurn(partialSpoken, capturedLat));
+        }
         sendJson(browserWs, { type: 'interrupted' });
       }
 
@@ -272,13 +280,19 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
         });
       }
       if (sc.inputTranscription?.finished) {
+        const snapUser = pendingUserTranscript.trim();
+        pendingUserTranscript = '';
         notifyUserTranscriptWaiters();
-        enqueueSerial(() => flushPendingUserTurn());
+        if (snapUser) {
+          enqueueSerial(() => persistUserTurn(snapUser));
+        }
       }
 
       if (sc.outputTranscription?.text) {
         if (pendingUserTranscript.trim()) {
-          enqueueSerial(() => flushPendingUserTurn());
+          const snapUser = pendingUserTranscript.trim();
+          pendingUserTranscript = '';
+          enqueueSerial(() => persistUserTurn(snapUser));
         }
         pendingAssistantTranscript += sc.outputTranscription.text;
         sendJson(browserWs, {
@@ -313,10 +327,14 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
 
       if (sc.turnComplete) {
         assistantSpeaking = false;
+        const snapAssistant = pendingAssistantTranscript.trim();
+        pendingAssistantTranscript = '';
         const capturedLatency = pendingTurnLatencyMs;
         pendingTurnLatencyMs = null;
         enqueueSerial(async () => {
-          await flushPendingAssistantTurn(capturedLatency);
+          if (snapAssistant) {
+            await persistAssistantTurn(snapAssistant, capturedLatency);
+          }
           sendJson(browserWs, { type: 'turn_complete' });
           const refreshed = await getCase(caseId);
           if (refreshed) {
@@ -367,8 +385,9 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
             ]);
           }
           const bufferedExtra = pendingUserTranscript.trim();
+          pendingUserTranscript = '';
           if (bufferedExtra) {
-            await flushPendingUserTurn();
+            await persistUserTurn(bufferedExtra);
           }
 
           const functionResponses = [];
@@ -376,7 +395,8 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
             if (cancelledToolIds.has(call.id)) continue;
             const out = await executeAgentTool(caseId, call.name, call.args || {}, {
               extraCustomerText: bufferedExtra,
-              awaitPostCallAudit: true
+              awaitPostCallAudit: true,
+              isCancelled: () => cancelledToolIds.has(call.id)
             });
             if (!cancelledToolIds.has(call.id)) {
               functionResponses.push({
@@ -463,6 +483,8 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
         },
         onclose: async (closeEvt) => {
           if (closed) return;
+          await serialQueue.catch(() => {});
+          if (closed) return;
           const cur = await getCase(caseId).catch(() => null);
           const isDone = cur && HOLD_OR_TERMINAL_STATES.has(cur.state);
           if (!isDone) {
@@ -503,6 +525,11 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
       cleanupSession();
       return;
     }
+  }
+
+  if (closed || browserWs.readyState !== 1) {
+    cleanupSession();
+    return;
   }
 
   await updateDailyCounter({ addVoiceSessions: 1 }).catch(() => {});
@@ -557,8 +584,7 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
   }
 
   browserWs.on('message', (raw, isBinary) => {
-    if (closed || !liveSession || isBinary) return;
-    if (toolPending || decisionFinalized) return;
+    if (closed || !liveSession || isBinary || decisionFinalized) return;
 
     const str = raw.toString('utf8');
     if (str.length > CONFIG.limits.maxWsPayloadBytes) return;
@@ -571,6 +597,7 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
     }
 
     if (frame.type === 'audio' && typeof frame.pcmBase64 === 'string') {
+      if (toolPending) return;
       if (pcm16Base64Rms(frame.pcmBase64) >= 0.015) {
         lastSpeechInputAtMs = Date.now();
         if (!assistantSpeaking) {
@@ -613,7 +640,4 @@ export async function handleVoiceWebSocket(browserWs, caseId) {
       });
     }
   });
-
-  browserWs.on('close', () => cleanupSession());
-  browserWs.on('error', () => cleanupSession());
 }

@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { toPhoneticSkeleton, sanitizePromptField } from './sanitize.js';
+import { toPhoneticSkeleton, sanitizePromptField, hasDelimiterBreakoutAttempt } from './sanitize.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -261,6 +261,24 @@ function coolingOrAgeNum(val, defIfOmitted) {
 }
 
 /**
+ * Derives a deterministic synthetic 4-digit account suffix from beneficiary name + type
+ * when custom sandbox inputs omit `payee.account`, preventing unrelated custom payees from colliding on `XXXX0000`.
+ * @param {string} name - Payee name.
+ * @param {string} type - Payee category.
+ * @returns {string} Masked synthetic account string (`XXXX1234`).
+ */
+function deriveSyntheticAccount(name, type) {
+  const seed = `${String(name || '').toLowerCase().trim()}:${String(type || '').toLowerCase().trim()}`;
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const num = (Math.abs(h) % 8999) + 1000;
+  return `XXXX${num}`;
+}
+
+/**
  * Normalizes and validates raw case input, guarding all numeric fields with `finiteNum`
  * so `NaN` or empty strings never fail open.
  * @param {Record<string, any>} rawInput - Untrusted case creation payload.
@@ -326,10 +344,13 @@ export function normalizeCaseInput(rawInput, defaults = null) {
   };
 
   const addedMins = coolingOrAgeNum(rawInput.payee?.added_mins_ago, finiteNum(defPayee.added_mins_ago, 99999));
+  const cleanPayeeName = sanitizePromptField(rawInput.payee?.name || defPayee.name || 'Beneficiary', 100);
+  const cleanPayeeType = sanitizePromptField(rawInput.payee?.type || defPayee.type || 'individual', 48);
+  const explicitAccount = rawInput.payee?.account || defPayee.account || '';
   const payee = {
-    name: sanitizePromptField(rawInput.payee?.name || defPayee.name || 'Beneficiary', 100),
-    account: sanitizePromptField(rawInput.payee?.account || defPayee.account || 'XXXX0000', 32),
-    type: sanitizePromptField(rawInput.payee?.type || defPayee.type || 'individual', 48),
+    name: cleanPayeeName,
+    account: sanitizePromptField(explicitAccount || deriveSyntheticAccount(cleanPayeeName, cleanPayeeType), 32),
+    type: cleanPayeeType,
     state: sanitizePromptField(rawInput.payee?.state || defPayee.state || 'Maharashtra', 48),
     city: sanitizePromptField(rawInput.payee?.city || defPayee.city || 'Mumbai', 48),
     added_mins_ago: addedMins,
@@ -348,9 +369,14 @@ export function normalizeCaseInput(rawInput, defaults = null) {
     local_hour: finiteNum(rawInput.context?.local_hour, finiteNum(defContext.local_hour, 12))
   };
 
+  const injectionAttempted =
+    hasDelimiterBreakoutAttempt(rawInput.payee?.name) ||
+    hasDelimiterBreakoutAttempt(rawInput.payment?.memo) ||
+    hasDelimiterBreakoutAttempt(rawInput.customer?.name);
+
   return {
     valid: true,
-    normalized: { customer, trusted_person, payment, payee, context }
+    normalized: { customer, trusted_person, payment, payee, context, injectionAttempted }
   };
 }
 
@@ -480,10 +506,6 @@ const PURPOSE_PATTERNS = [
     regex: /\b(mutual\s+funds?|index\s+funds?|etfs?|sebi|demat|brokers?|brokerage|zerodha|groww|upstox|angel\s+one|icici\s+direct|hdfc\s+securities|shares|stocks?|ipo|equity|sip\b|portfolio|bonds?|nifty|sensex|wealth\s+management|trading\s+account|investing|investment|nivesh)\b/i
   },
   {
-    category: 'personal_purchase_or_gift',
-    regex: /\b(gifts?|anniversary|salgirah|birthday|jeweller\w*|jewelry|gold|sona|gahne|gahane|gehn[ae]|zevar|jevar|diamond\s+\w+|necklace|bangles?|rings?|watches?|tanishq|kalyan|malabar|furniture|appliances?|laptops?|phones?|electronics?|shopping|surprise|tohfa|tohpha|uphar|uphaar|gipht)\b/i
-  },
-  {
     category: 'business_purchase',
     regex: /\b(wholesale|inventor\w*|raw\s+materials?|vendor\s+(invoice|payment|supply)|suppliers?|machiner\w*|consignments?|commercial\s+stock|b2b|goods\s+purchase|solar\s+(equipment|panels?|inventory)|shop\s+stock)\b/i
   },
@@ -498,6 +520,10 @@ const PURPOSE_PATTERNS = [
   {
     category: 'property',
     regex: /\b(flats?|phlat|apartments?|plots?|houses?|villas?|propert\w*|builder|real\s+estate|rent(\s+deposit)?|kiraya|security\s+deposit|registr\w*|home\s+down\s*payment|makan|zameen|jamin|ghar\s+kharid\w*|sector\s+\d+|token\s+(amount\s+)?for\s+(a\s+|the\s+)?(flat|house|plot|property|apartment))\b/i
+  },
+  {
+    category: 'personal_purchase_or_gift',
+    regex: /\b(gifts?|anniversary|salgirah|birthday|jeweller\w*|jewelry|gold|sona|gahne|gahane|gehn[ae]|zevar|jevar|diamond\s+\w+|necklace|bangles?|gold\s+rings?|diamond\s+rings?|wristwatches?|luxury\s+watches?|tanishq|kalyan|malabar|furniture|appliances?|laptops?|smartphones?|iphones?|new\s+phones?|mobile\s+purchase|electronics?|shopping|surprise|tohfa|tohpha|uphar|uphaar|gipht)\b/i
   },
   {
     category: 'family_support',
@@ -557,7 +583,7 @@ export function checkPayeePurpose(
     finiteNum(payee?.account_age_days, 365) < 60
       ? `, account opened ${payee.account_age_days} days ago`
       : '';
-  const payeeFacts = `NPCI beneficiary record: "${payee?.name || 'Payee'}" is registered as a ${humanPayeeType}${locationLabel ? ` in ${locationLabel}` : ''}${ageNote}.`;
+  const payeeFacts = `Beneficiary intelligence (NPCI BANL name + IFSC directory + consortium telemetry): "${payee?.name || 'Payee'}" is registered as a ${humanPayeeType}${locationLabel ? ` in ${locationLabel}` : ''}${ageNote}.`;
 
   let category = classifyPurpose(statedPurpose);
   if (!category || !Object.hasOwn(purposeMap, category)) {
@@ -679,16 +705,23 @@ export function matchCustomerQuote(quote, customerTurns) {
   for (const turnSkel of turnsSkelList) {
     const turnTokens = turnSkel.split(' ').filter(Boolean);
     const turnSet = new Set(turnTokens);
-    const turnHasNegation = turnTokens.some((tok) => NEGATION_TOKENS.has(tok));
-    if (quoteHasNegation !== turnHasNegation) {
-      continue;
-    }
+    const matchedIndices = [];
     let hits = 0;
     for (const tok of contentTokens) {
-      if (turnSet.has(tok)) hits++;
+      if (turnSet.has(tok)) {
+        hits++;
+        const idx = turnTokens.indexOf(tok);
+        if (idx >= 0) matchedIndices.push(idx);
+      }
     }
-    if (hits / contentTokens.length >= 0.7) {
-      return true;
+    if (hits / contentTokens.length >= 0.7 && matchedIndices.length > 0) {
+      const minIdx = Math.max(0, Math.min(...matchedIndices) - 4);
+      const maxIdx = Math.min(turnTokens.length - 1, Math.max(...matchedIndices) + 4);
+      const localWindow = turnTokens.slice(minIdx, maxIdx + 1);
+      const windowHasNegation = localWindow.some((tok) => NEGATION_TOKENS.has(tok));
+      if (quoteHasNegation === windowHasNegation) {
+        return true;
+      }
     }
   }
   return false;
@@ -943,6 +976,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     scorerResult = null,
     scorerTimedOut = false,
     scorerError = false,
+    injectionAttempted = false,
     customerTurns = [],
     customer = {},
     payee = {},
@@ -975,7 +1009,16 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
 
   if (hasGroundedQuote) {
     const fromQuote = checkPayeePurpose(scorerResult.stated_purpose_quote, payee, customer, context);
-    if (fromQuote.result !== 'unclear') {
+    if (fromQuote.result === 'match') {
+      purposeCheck = fromQuote;
+    } else if (
+      scorerResult?.stated_purpose &&
+      matchCustomerQuote(scorerResult.stated_purpose, customerTurns) &&
+      classifyPurpose(scorerResult.stated_purpose)
+    ) {
+      const fromSpecific = checkPayeePurpose(String(scorerResult.stated_purpose), payee, customer, context);
+      purposeCheck = fromSpecific.result !== 'unclear' ? fromSpecific : fromQuote;
+    } else if (fromQuote.result !== 'unclear') {
       purposeCheck = fromQuote;
     } else if (scorerResult?.stated_purpose && classifyPurpose(scorerResult.stated_purpose)) {
       purposeCheck = checkPayeePurpose(String(scorerResult.stated_purpose), payee, customer, context);
@@ -1075,6 +1118,7 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     liveAction === 'release' &&
     bandAllowsRelease &&
     !scorecard.hasHardSignal &&
+    !Boolean(injectionAttempted) &&
     !scorerTimedOut &&
     scorerAgreedRelease &&
     !disagreement &&
@@ -1107,6 +1151,9 @@ export function evaluateDecision(input, spec = POLICY_SPEC) {
     disagreement,
     scorerTimedOut
   });
+  if (injectionAttempted) {
+    counterfactuals.unshift('prompt_injection_detected (deterministic hard block)');
+  }
 
   const policyOverrodeLive = liveAction === 'release';
   if (tpEligibility.eligible) {

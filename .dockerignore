@@ -6,6 +6,7 @@ node_modules/
 local/
 review/
 .agents/
+AGENTS.md
 .claude/
 CLAUDE.md
 bench/bench_cache.json

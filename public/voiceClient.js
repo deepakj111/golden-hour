@@ -2,8 +2,9 @@
  * @file public/voiceClient.js
  * @description Browser WebAudio + WebSocket client for Golden Hour's real-time voice safety
  * check. Uses hardware-rate AudioContext (`createBuffer(1, len, 24000)` resamples natively),
- * connects AudioWorklet through a zero-gain sink to prevent GC/suspension, deduplicates state
- * transitions, drains closing speech cleanly on `session_complete`, and releases mic tracks reliably.
+ * resumes playback after `getUserMedia` (Safari WebKit fix), connects AudioWorklet through a
+ * zero-gain sink, drains closing speech cleanly on `session_complete` without `ws.onclose`
+ * cutoffs, unlocks the mic during Eavesdrop-Safe speaker mute, and checks `this.closed` after every `await`.
  */
 
 /**
@@ -50,8 +51,11 @@ export class VoiceSessionClient {
     this.speakerMute = Boolean(options.speakerMute);
     this.tapToTalk = Boolean(options.tapToTalk);
     this.pttPressed = false;
-    this.allowBargeIn = false;
+    this.allowBargeIn = Boolean(options.allowBargeIn);
     this.serverReady = false;
+    this.turnCompleteReceived = false;
+    this.closingDrain = false;
+    this.drainTimer = null;
     this.currentState = 'idle';
 
     this.onStateChange = options.onStateChange || (() => {});
@@ -87,6 +91,7 @@ export class VoiceSessionClient {
 
   /**
    * Starts hardware AudioContexts, requests microphone access, and opens `/ws/voice`.
+   * Checks `this.closed` after every async boundary so mid-prompt screen exits never leak mic tracks.
    * @returns {Promise<boolean>} True if voice session initialized cleanly.
    */
   async start() {
@@ -96,6 +101,10 @@ export class VoiceSessionClient {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.playCtx = new AudioCtx();
       await this.playCtx.resume();
+      if (this.closed) {
+        this.playCtx?.close().catch(() => {});
+        return false;
+      }
       this.gainNode = this.playCtx.createGain();
       this.gainNode.gain.value = this.speakerMute ? 0 : 1;
       this.gainNode.connect(this.playCtx.destination);
@@ -113,13 +122,27 @@ export class VoiceSessionClient {
           channelCount: 1
         }
       });
+      if (this.closed) {
+        this.stopMicOnly();
+        this.playCtx?.close().catch(() => {});
+        return false;
+      }
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       this.micCtx = new AudioCtx();
       await this.micCtx.resume();
       await this.micCtx.audioWorklet.addModule('/audio-worklet.js');
+      if (this.closed) {
+        this.stopMicOnly();
+        this.playCtx?.close().catch(() => {});
+        return false;
+      }
 
-      // Keep strong reference to `micSource` and connect through zero-gain sink so WebKit/Chromium pull audio
+      // Resume playback AudioContext again after mic activation (prevents Safari WebKit interruption silence)
+      if (this.playCtx && this.playCtx.state !== 'running') {
+        await this.playCtx.resume().catch(() => {});
+      }
+
       this.micSource = this.micCtx.createMediaStreamSource(this.micStream);
       this.workletNode = new AudioWorkletNode(this.micCtx, 'pcm16-downsampler');
       this.silentSink = this.micCtx.createGain();
@@ -131,7 +154,18 @@ export class VoiceSessionClient {
       this.workletNode.connect(this.silentSink);
       this.silentSink.connect(this.micCtx.destination);
     } catch {
+      if (this.closed) {
+        this.stopMicOnly();
+        this.playCtx?.close().catch(() => {});
+        return false;
+      }
       this.onMicDenied();
+    }
+
+    if (this.closed) {
+      this.stopMicOnly();
+      this.playCtx?.close().catch(() => {});
+      return false;
     }
 
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -150,19 +184,22 @@ export class VoiceSessionClient {
     };
 
     this.ws.onerror = () => {
-      if (!this.closed) {
+      if (!this.closed && !this.closingDrain) {
         this.stop();
         this.onFallbackToText('Voice connection interrupted — continuing in text chat.');
       }
     };
 
     this.ws.onclose = (evt) => {
-      if (!this.closed) {
-        const abnormal = evt && evt.code !== 1000;
-        this.stop();
-        if (abnormal) {
-          this.onFallbackToText('Voice stream closed — continuing seamlessly in text chat.');
-        }
+      if (this.closed) return;
+      // When `session_complete` arrived, let queued closing speech finish playing before `stop()`
+      if (this.closingDrain && evt && evt.code === 1000) {
+        return;
+      }
+      const abnormal = evt && evt.code !== 1000;
+      this.stop();
+      if (abnormal) {
+        this.onFallbackToText('Voice stream closed — continuing seamlessly in text chat.');
       }
     };
 
@@ -170,11 +207,12 @@ export class VoiceSessionClient {
   }
 
   /**
-   * Streams 16 kHz mic chunks to `/ws/voice` after `'ready'`, respecting Tap-to-Talk and auto-ducking.
+   * Streams 16 kHz mic chunks to `/ws/voice` after `'ready'`, respecting Tap-to-Talk and auto-ducking
+   * (while keeping mic live when speaker output is muted in Eavesdrop-Safe mode).
    * @param {{ pcmBuffer: ArrayBuffer, rms: number }} chunk - AudioWorklet output message.
    */
   handleMicChunk({ pcmBuffer }) {
-    if (this.closed || !this.serverReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    if (this.closed || this.closingDrain || !this.serverReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
       return;
     }
     if (this.tapToTalk && !this.pttPressed) {
@@ -182,7 +220,7 @@ export class VoiceSessionClient {
     }
 
     const nowMs = performance.now();
-    if (!this.tapToTalk && !this.allowBargeIn && nowMs < this.botSpeakingUntilMs + 250) {
+    if (!this.tapToTalk && !this.allowBargeIn && !this.speakerMute && nowMs < this.botSpeakingUntilMs + 250) {
       return;
     }
 
@@ -206,6 +244,7 @@ export class VoiceSessionClient {
         this.emitState('listening');
         break;
       case 'tool_start':
+        this.turnCompleteReceived = false;
         this.emitState('thinking');
         break;
       case 'caption':
@@ -217,6 +256,7 @@ export class VoiceSessionClient {
         break;
       case 'audio':
         if (msg.pcmBase64) {
+          this.turnCompleteReceived = false;
           this.enqueuePlayback(msg.pcmBase64);
         }
         break;
@@ -226,7 +266,8 @@ export class VoiceSessionClient {
         }
         break;
       case 'turn_complete':
-        if (this.scheduledSources.size === 0) {
+        this.turnCompleteReceived = true;
+        if (this.scheduledSources.size === 0 && !this.closingDrain) {
           this.emitState('listening');
         }
         break;
@@ -236,11 +277,12 @@ export class VoiceSessionClient {
         }
         break;
       case 'session_complete':
-        // Release microphone immediately while letting remaining queued closing audio finish playing
+        // Release microphone immediately while letting remaining queued closing speech finish playing
+        this.closingDrain = true;
         this.stopMicOnly();
         if (this.playCtx) {
-          const remainMs = Math.max(0, (this.nextPlayTime - this.playCtx.currentTime) * 1000) + 120;
-          setTimeout(() => this.stop(), remainMs);
+          const remainMs = Math.max(0, (this.nextPlayTime - this.playCtx.currentTime) * 1000) + 180;
+          this.drainTimer = setTimeout(() => this.stop(), remainMs);
         } else {
           this.stop();
         }
@@ -260,6 +302,9 @@ export class VoiceSessionClient {
    */
   enqueuePlayback(pcmBase64) {
     if (!this.playCtx || !this.gainNode) return;
+    if (this.playCtx.state !== 'running') {
+      this.playCtx.resume().catch(() => {});
+    }
     const floatSamples = base64Pcm16ToFloat32(pcmBase64);
     if (floatSamples.length < 4) return;
 
@@ -285,7 +330,13 @@ export class VoiceSessionClient {
 
     source.onended = () => {
       this.scheduledSources.delete(source);
-      if (this.scheduledSources.size === 0 && !this.closed) {
+      if (
+        this.scheduledSources.size === 0 &&
+        !this.closed &&
+        !this.closingDrain &&
+        this.turnCompleteReceived &&
+        this.currentState !== 'thinking'
+      ) {
         this.emitState('listening');
       }
     };
@@ -349,12 +400,16 @@ export class VoiceSessionClient {
   /**
    * Sends a tapped cue card text into the active Live voice session so the assistant replies by voice.
    * @param {string} text - Cue card utterance.
+   * @returns {boolean} True if dispatched on the open Live WebSocket.
    */
   sendCueCard(text) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.closed || this.closingDrain || !this.serverReady || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return false;
+    }
     this.flushPlayback();
     this.ws.send(JSON.stringify({ type: 'cue_text', text }));
     this.emitState('thinking');
+    return true;
   }
 
   /**
@@ -378,11 +433,16 @@ export class VoiceSessionClient {
   }
 
   /**
-   * Cleanly tears down microphone tracks, playback AudioContext, and WebSocket connection.
+   * Cleanly tears down microphone tracks, playback AudioContext, drain timers, and WebSocket connection.
    */
   stop() {
     if (this.closed) return;
     this.closed = true;
+    this.closingDrain = false;
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
     this.stopMicOnly();
     this.flushPlayback();
     this.playCtx?.close().catch(() => {});

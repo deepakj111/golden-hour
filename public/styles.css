@@ -241,6 +241,9 @@ body {
 
 .btn-primary-amber {
   min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
   background: #f59e0b;
   color: #091829;
   border: none;
@@ -260,6 +263,8 @@ body {
 
 .btn-secondary-outline {
   min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
   background: rgba(255, 255, 255, 0.1);
   color: #fff;
   border: 1px solid rgba(255, 255, 255, 0.34);
@@ -586,6 +591,9 @@ body {
 
 .btn-mode-chat {
   min-height: 52px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
   background: var(--navy-900);
   color: #fff;
   border: none;
@@ -598,6 +606,9 @@ body {
 
 .btn-mode-voice {
   min-height: 52px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
   background: #fff;
   color: var(--navy-900);
   border: 2px solid var(--navy-900);
@@ -953,6 +964,10 @@ body {
 
 .tp-btn-hold {
   min-height: 50px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  padding: 0.65rem 0.9rem;
   background: var(--navy-900);
   color: #fff;
   border: none;
@@ -964,6 +979,10 @@ body {
 
 .tp-btn-approve {
   min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  padding: 0.65rem 0.9rem;
   background: #fff;
   color: var(--ink-900);
   border: 1.5px solid #64748b;
@@ -1045,9 +1064,167 @@ body {
 
 .footer-note {
   margin-top: 2.5rem;
-  padding-top: 1rem;
+  padding: 1rem 1.05rem 1.8rem;
   border-top: 1px solid var(--border);
   color: var(--ink-700);
   font-size: 0.85rem;
   text-align: center;
+}
+
+.thesis-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 0.65rem;
+  margin: 1.05rem 0 1.2rem;
+}
+
+.thesis-pill {
+  background: rgba(9, 24, 41, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 12px;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.84rem;
+  color: #e2e8f0;
+  line-height: 1.4;
+}
+
+.thesis-pill strong {
+  display: block;
+  color: #fde68a;
+  font-size: 0.85rem;
+  margin-bottom: 0.15rem;
+}
+
+.model-mesh-strip {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  align-items: center;
+}
+
+.model-pill {
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(147, 197, 253, 0.38);
+  color: #e0f2fe;
+  border-radius: 999px;
+  padding: 0.24rem 0.68rem;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.section-heading {
+  margin: 0.2rem 0 0.75rem;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--navy-900);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.cue-btn-used {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: var(--ink-700);
+}
+
+.replay-scrubber {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-bottom: 0.85rem;
+}
+
+.step-pill {
+  min-height: 36px;
+  background: #fff;
+  border: 1.5px solid var(--border);
+  border-radius: 999px;
+  padding: 0.28rem 0.72rem;
+  font-size: 0.79rem;
+  font-weight: 700;
+  color: var(--ink-700);
+  cursor: pointer;
+}
+
+.step-pill.active {
+  background: var(--navy-900);
+  border-color: var(--navy-900);
+  color: #fff;
+}
+
+.replay-saved-card {
+  background: var(--emerald-50);
+  border: 2px solid var(--emerald-700);
+  color: var(--emerald-900);
+  border-radius: 16px;
+  padding: 1.1rem;
+  margin-top: 1rem;
+}
+
+.metric-bar-track {
+  width: 100%;
+  max-width: 150px;
+  height: 7px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 0.28rem;
+}
+
+.metric-bar-fill-emerald {
+  height: 100%;
+  background: #059669;
+  border-radius: 999px;
+}
+
+.metric-bar-fill-amber {
+  height: 100%;
+  background: #d97706;
+  border-radius: 999px;
+}
+
+@media (max-width: 640px) {
+  .topbar {
+    padding: 0.55rem 0.75rem;
+  }
+
+  .topbar-inner {
+    gap: 0.45rem;
+  }
+
+  .brand-sub {
+    display: none;
+  }
+
+  .topbar-nav {
+    width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 0.15rem;
+    scrollbar-width: none;
+  }
+
+  .topbar-nav::-webkit-scrollbar {
+    display: none;
+  }
+
+  .nav-pill {
+    flex-shrink: 0;
+    padding: 0.38rem 0.78rem;
+    font-size: 0.8rem;
+  }
+
+  .hero-card {
+    padding: 1.25rem 1.1rem;
+  }
+
+  .scenario-grid {
+    grid-template-columns: 1fr;
+  }
 }

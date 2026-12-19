@@ -2,6 +2,7 @@
   "name": "golden-hour",
   "version": "1.0.0",
   "description": "Pre-debit conversational AI safety assistant for risky bank transfers",
+  "license": "Apache-2.0",
   "type": "module",
   "main": "src/server.js",
   "engines": {

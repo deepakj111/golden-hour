@@ -6,6 +6,10 @@
 
 **Simulated Bank Notice:** *Bharat Bank is a simulated environment running exclusively on synthetic data with zero real money or personal data.*
 
+- **Live Cloud Run App (`asia-south1` Mumbai):** https://golden-hour-851742212112.asia-south1.run.app *(alternate URL: https://golden-hour-2zeu2ayipq-el.a.run.app)*
+- **Competition:** [Gemini 4 Sprints - Delhi NCR Edition](https://www.kaggle.com/competitions/gemini-4-sprints-delhi-edition) · **Track:** *Main Track — "Gemini 4 Sprints: Ideas to MVP"* · **Primary Theme:** *Finance: Automated risk modeling, fraud detection, and banking agents*
+- **Open-Source License:** Apache-2.0 (`LICENSE`)
+
 ---
 
 ## 1. Try It in 60 Seconds (Judge Walkthrough — Mic Optional)

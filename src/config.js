@@ -20,7 +20,11 @@ export function envInt(key, fallback) {
 export const CONFIG = Object.freeze({
   port: envInt('PORT', 8080),
   host: '0.0.0.0',
-  projectId: process.env.GOOGLE_CLOUD_PROJECT || 'project-cc45e82a-de82-446a-831',
+  projectId:
+    process.env.GOOGLE_CLOUD_PROJECT ||
+    (process.env.GOLDEN_HOUR_MEMORY_STORE === '1'
+      ? 'golden-hour-local-test'
+      : 'project-cc45e82a-de82-446a-831'),
   firestoreDatabaseId: process.env.FIRESTORE_DATABASE_ID || '(default)',
   useMemoryStore: process.env.GOLDEN_HOUR_MEMORY_STORE === '1',
 
@@ -49,10 +53,17 @@ export const CONFIG = Object.freeze({
 
   limits: Object.freeze({
     maxVoiceSessionSeconds: 240,
-    maxVoiceSessionsPerIpPerHour: envInt('MAX_VOICE_PER_IP_HOUR', 8),
-    maxCasesPerIpPerHour: envInt('MAX_CASES_PER_IP_HOUR', 40),
-    maxTurnsPerIpPerHour: envInt('MAX_TURNS_PER_IP_HOUR', 180),
-    maxNarrativesPerIpPerHour: envInt('MAX_NARRATIVES_PER_IP_HOUR', 40),
+    // Corporate-NAT safe per-IP hourly ceilings (supports 10+ concurrent judges behind one office IP)
+    maxVoiceSessionsPerIpPerHour: envInt('MAX_VOICE_PER_IP_HOUR', 50),
+    maxCasesPerIpPerHour: envInt('MAX_CASES_PER_IP_HOUR', 160),
+    maxTurnsPerIpPerHour: envInt('MAX_TURNS_PER_IP_HOUR', 600),
+    maxNarrativesPerIpPerHour: envInt('MAX_NARRATIVES_PER_IP_HOUR', 120),
+    maxBeatPerIpPerHour: envInt('MAX_BEAT_PER_IP_HOUR', 80),
+    // Per-visitor-session (`gh_sid`) hourly caps within shared NAT
+    maxVoiceSessionsPerSidPerHour: envInt('MAX_VOICE_PER_SID_HOUR', 16),
+    maxCasesPerSidPerHour: envInt('MAX_CASES_PER_SID_HOUR', 50),
+    maxTurnsPerSidPerHour: envInt('MAX_TURNS_PER_SID_HOUR', 200),
+    maxBeatPerSidPerHour: envInt('MAX_BEAT_PER_SID_HOUR', 25),
     maxTurnsPerCase: 12,
     maxUserTextChars: 900,
     maxWsPayloadBytes: 65536,
@@ -61,7 +72,7 @@ export const CONFIG = Object.freeze({
     dailyMaxVoiceSessions: envInt('DAILY_MAX_VOICE_SESSIONS', 250),
     dailyMaxSpendInr: envInt('DAILY_MAX_SPEND_INR', 2500),
     inputTranscriptDrainMs: 400,
-    hydrogenTimeoutMs: 4500
+    hydrogenTimeoutMs: 6500
   }),
 
   promptVersion: 'system-prompt-v0.3',

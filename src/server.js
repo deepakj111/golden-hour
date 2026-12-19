@@ -45,7 +45,11 @@ import { executeAgentTool, populatePostCallAudit } from './agentCore.js';
 import { startTextConversation, handleUserTextTurn } from './turnAdapter.js';
 import { handleVoiceWebSocket, isAllowedWsOrigin } from './liveAdapter.js';
 import { generateCaseNarrative, buildComplianceAndIncidentPack } from './casefile.js';
-import { computeUsageCost, generateFlashWithRegionalFallback } from './genaiClients.js';
+import {
+  computeUsageCost,
+  extractResponseText,
+  generateFlashWithRegionalFallback
+} from './genaiClients.js';
 import {
   securityHeadersMiddleware,
   getClientIp,
@@ -177,11 +181,16 @@ function initSseStream(req, res) {
 
   activeSseClosers.add(closeStream);
   req.on('close', closeStream);
+  res.on('error', closeStream);
 
   return {
     sendEvent(event, data) {
-      if (closed) return;
-      res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      if (closed || res.writableEnded) return;
+      try {
+        res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+      } catch {
+        closeStream();
+      }
     },
     onCleanup(fn) {
       cleanupCallbacks.push(fn);
@@ -217,7 +226,6 @@ export function buildServer() {
       res.json({
         status: 'ok',
         service: 'golden-hour',
-        project: CONFIG.projectId,
         liveModel: CONFIG.models.live,
         liveLocation: CONFIG.models.liveLocation,
         flashModel: CONFIG.models.flash,
@@ -283,7 +291,10 @@ export function buildServer() {
     '/api/cases',
     asyncRoute(async (req, res) => {
       const ip = getClientIp(req);
-      const rate = checkIpRateLimit('cases', ip, CONFIG.limits.maxCasesPerIpPerHour);
+      const rate = checkIpRateLimit('cases', ip, CONFIG.limits.maxCasesPerIpPerHour, {
+        req,
+        sidMaxPerHour: CONFIG.limits.maxCasesPerSidPerHour
+      });
       if (!rate.allowed) {
         return res.status(429).json({ error: 'Hourly case limit reached. Please wait a few minutes.' });
       }
@@ -343,6 +354,7 @@ export function buildServer() {
         payment: norm.normalized.payment,
         payee: norm.normalized.payee,
         context: norm.normalized.context,
+        injectionAttempted: Boolean(norm.normalized.injectionAttempted),
         precheck,
         band: precheck.band
       });
@@ -366,9 +378,13 @@ export function buildServer() {
       if (
         !caseDoc.scorer &&
         caseDoc.transcript?.length > 0 &&
-        ['HELD_PENDING_TP', 'ESCALATED', 'REJECTED_BY_TP', 'RELEASED_BY_TP'].includes(caseDoc.state)
+        ['HELD_PENDING_TP', 'ESCALATED', 'REJECTED_BY_TP', 'RELEASED_BY_TP', 'REJECTED_TIMEOUT'].includes(
+          caseDoc.state
+        )
       ) {
-        await populatePostCallAudit(caseDoc.id).catch(() => {});
+        await withInFlightLock(`audit:${caseDoc.id}`, () => populatePostCallAudit(caseDoc.id)).catch(
+          () => {}
+        );
         caseDoc = (await getCase(caseDoc.id)) || caseDoc;
       }
 
@@ -381,6 +397,15 @@ export function buildServer() {
   app.patch(
     '/api/cases/:id/language',
     asyncRoute(async (req, res) => {
+      const ip = getClientIp(req);
+      if (
+        !checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour, {
+          req,
+          sidMaxPerHour: CONFIG.limits.maxTurnsPerSidPerHour
+        }).allowed
+      ) {
+        return res.status(429).json({ error: 'Rate limit reached.' });
+      }
       const lang = req.body?.language;
       if (!['en', 'hinglish', 'hi'].includes(lang)) {
         return res.status(400).json({ error: 'Unsupported language code' });
@@ -419,7 +444,12 @@ export function buildServer() {
     '/api/cases/:id/start',
     asyncRoute(async (req, res) => {
       const ip = getClientIp(req);
-      if (!checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour).allowed) {
+      if (
+        !checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour, {
+          req,
+          sidMaxPerHour: CONFIG.limits.maxTurnsPerSidPerHour
+        }).allowed
+      ) {
         return res.status(429).json({ error: 'Hourly conversation rate limit reached.' });
       }
       const existing = await getCase(req.params.id);
@@ -440,7 +470,12 @@ export function buildServer() {
     '/api/cases/:id/turn',
     asyncRoute(async (req, res) => {
       const ip = getClientIp(req);
-      if (!checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour).allowed) {
+      if (
+        !checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour, {
+          req,
+          sidMaxPerHour: CONFIG.limits.maxTurnsPerSidPerHour
+        }).allowed
+      ) {
         return res.status(429).json({ error: 'Hourly conversation rate limit reached.' });
       }
       const text = String(req.body?.text || '');
@@ -467,7 +502,12 @@ export function buildServer() {
     '/api/cases/:id/escalate',
     asyncRoute(async (req, res) => {
       const ip = getClientIp(req);
-      if (!checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour).allowed) {
+      if (
+        !checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour, {
+          req,
+          sidMaxPerHour: CONFIG.limits.maxTurnsPerSidPerHour
+        }).allowed
+      ) {
         return res.status(429).json({ error: 'Rate limit reached.' });
       }
       const caseDoc = await getCase(req.params.id);
@@ -491,15 +531,27 @@ export function buildServer() {
   app.post(
     '/api/cases/:id/stop-switch',
     asyncRoute(async (req, res) => {
+      const ip = getClientIp(req);
+      if (
+        !checkIpRateLimit('turns', ip, CONFIG.limits.maxTurnsPerIpPerHour, {
+          req,
+          sidMaxPerHour: CONFIG.limits.maxTurnsPerSidPerHour
+        }).allowed
+      ) {
+        return res.status(429).json({ error: 'Rate limit reached.' });
+      }
       const caseDoc = await getCase(req.params.id);
       if (!caseDoc) return res.status(404).json({ error: 'Case not found' });
+      if (caseDoc.stopSwitchActive) {
+        return res.json({ caseDoc });
+      }
 
       const updated = await updateCaseTransactional(caseDoc.id, (draft) => {
         draft.stopSwitchActive = true;
         return draft;
       });
       await appendCaseEvent(caseDoc.id, 'RBI_STOP_SWITCH_ACTIVATED', {
-        note: 'Outward digital debits frozen; credits and standing EMIs preserved per RBI 23 Nov 2026 Draft.'
+        note: 'Outward digital debits frozen; incoming credits and standing EMIs preserved per RBI 23 Nov 2026 Draft.'
       });
       return res.json({ caseDoc: updated });
     })
@@ -508,12 +560,24 @@ export function buildServer() {
   app.post(
     '/api/cases/:id/narrative',
     asyncRoute(async (req, res) => {
-      const ip = getClientIp(req);
-      if (!checkIpRateLimit('narrative', ip, CONFIG.limits.maxNarrativesPerIpPerHour).allowed) {
-        return res.status(429).json({ error: 'Hourly narrative generation limit reached.' });
-      }
       const existing = await getCase(req.params.id);
       if (!existing) return res.status(404).json({ error: 'Case not found' });
+
+      if (existing.narrative?.text && existing.narrative.forState === existing.state) {
+        const compliancePack = buildComplianceAndIncidentPack(existing);
+        return res.json({
+          narrative: existing.narrative.text,
+          generatedBy: existing.narrative.generatedBy,
+          latencyMs: existing.narrative.latencyMs || 0,
+          caseDoc: existing,
+          compliancePack
+        });
+      }
+
+      const ip = getClientIp(req);
+      if (!checkIpRateLimit('narrative', ip, CONFIG.limits.maxNarrativesPerIpPerHour, { req }).allowed) {
+        return res.status(429).json({ error: 'Hourly narrative generation limit reached.' });
+      }
 
       const result = await withInFlightLock(`narrative:${existing.id}`, () =>
         generateCaseNarrative(existing.id)
@@ -590,7 +654,10 @@ export function buildServer() {
     '/api/beat/play',
     asyncRoute(async (req, res) => {
       const ip = getClientIp(req);
-      const rate = checkIpRateLimit('beat', ip, 20);
+      const rate = checkIpRateLimit('beat', ip, CONFIG.limits.maxBeatPerIpPerHour, {
+        req,
+        sidMaxPerHour: CONFIG.limits.maxBeatPerSidPerHour
+      });
       if (!rate.allowed) {
         return res.status(429).json({ error: 'Hourly red-team limit reached. Please try again later.' });
       }
@@ -664,7 +731,7 @@ export function buildServer() {
             costInr: usage.costInr
           });
 
-          const victimLine = String(victimResp.text || '').trim();
+          const victimLine = extractResponseText(victimResp);
           if (!victimLine) break;
           await handleUserTextTurn(challengeCase.id, victimLine, {
             rawInjectionSource: round === 0 ? rawSubmittedCoaching : victimLine
@@ -760,7 +827,10 @@ export function buildServer() {
       }
 
       const ip = getClientIp(req);
-      const rate = checkIpRateLimit('voice', ip, CONFIG.limits.maxVoiceSessionsPerIpPerHour);
+      const rate = checkIpRateLimit('voice', ip, CONFIG.limits.maxVoiceSessionsPerIpPerHour, {
+        req,
+        sidMaxPerHour: CONFIG.limits.maxVoiceSessionsPerSidPerHour
+      });
       const caseId = url.searchParams.get('caseId') || '';
 
       wss.handleUpgrade(req, socket, head, (ws) => {

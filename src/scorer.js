@@ -8,7 +8,11 @@
 
 import { CONFIG } from './config.js';
 import { POLICY_SPEC } from './policy.js';
-import { computeUsageCost, generateFlashWithRegionalFallback } from './genaiClients.js';
+import {
+  computeUsageCost,
+  extractResponseText,
+  generateFlashWithRegionalFallback
+} from './genaiClients.js';
 import { sanitizePromptField } from './sanitize.js';
 import { logGeminiCall, logEvent } from './logger.js';
 
@@ -165,23 +169,38 @@ export async function runScorer(caseRecord, opts = {}) {
 
   try {
     const { response, modelUsed, locationUsed } = await Promise.race([
-      generateFlashWithRegionalFallback({
-        contents: userPrompt,
-        config: {
-          systemInstruction: SCORER_SYSTEM_INSTRUCTION,
-          temperature: 0.1,
-          thinkingConfig: { thinkingBudget: 0 },
-          responseMimeType: 'application/json',
-          responseSchema: SCORER_RESPONSE_SCHEMA
-        }
-      }),
+      generateFlashWithRegionalFallback(
+        {
+          contents: userPrompt,
+          config: {
+            systemInstruction: SCORER_SYSTEM_INSTRUCTION,
+            temperature: 0.1,
+            thinkingConfig: { thinkingBudget: 0 },
+            responseMimeType: 'application/json',
+            responseSchema: SCORER_RESPONSE_SCHEMA
+          }
+        },
+        { globalRetries: 1, baseDelayMs: 350, liteRetries: 1 }
+      ),
       timeoutPromise
     ]);
 
     clearTimeout(timerId);
     const latencyMs = Date.now() - t0;
     const usage = computeUsageCost(modelUsed, response.usageMetadata);
-    const parsed = JSON.parse(response.text || '{}');
+    const rawJson = extractResponseText(response);
+    if (!rawJson) {
+      throw new Error(
+        `Empty scorer output (finishReason=${response?.candidates?.[0]?.finishReason || 'unknown'})`
+      );
+    }
+    const parsed = JSON.parse(rawJson);
+    if (
+      !Array.isArray(parsed?.signals) ||
+      !['release', 'hold', 'escalate'].includes(parsed?.recommendation)
+    ) {
+      throw new Error('Scorer JSON missing required schema fields');
+    }
 
     logGeminiCall({
       component: 'scorer',

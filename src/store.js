@@ -9,7 +9,7 @@
 
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { Firestore } from '@google-cloud/firestore';
+import { Firestore, FieldValue } from '@google-cloud/firestore';
 import { CONFIG } from './config.js';
 import {
   POLICY_SPEC,
@@ -240,6 +240,7 @@ export async function createCase(caseData) {
         : null,
     scorer: null,
     narrative: null,
+    injectionAttempted: Boolean(caseData.injectionAttempted),
     stopSwitchActive: false,
     alertToken: null,
     alertSentAt: null,
@@ -718,17 +719,41 @@ export async function decideAlertByToken(token, action, opts = {}) {
     const liveAlert = mem.alerts.get(token);
     const liveCase = mem.cases.get(currentAlert.caseId);
     if (!liveAlert || !liveCase || liveAlert.status !== 'PENDING') {
-      return { ok: false, status: 'ALREADY_FINALIZED', error: 'Transfer already finalized' };
+      return {
+        ok: false,
+        status: 'ALREADY_FINALIZED',
+        error: 'Transfer already finalized',
+        alert: liveAlert ? toPublicAlert(liveAlert) : null
+      };
     }
     if (Date.now() >= liveAlert.expiresAtMs) {
       await expireTrustedPersonHoldIfDue(currentAlert.caseId);
-      return { ok: false, status: 'EXPIRED', error: '60-minute approval window expired' };
+      const refreshedAlert = mem.alerts.get(token);
+      return {
+        ok: false,
+        status: 'EXPIRED',
+        error: '60-minute approval window expired',
+        alert: refreshedAlert ? toPublicAlert(refreshedAlert) : null
+      };
+    }
+    if (action === 'approve' && liveCase.stopSwitchActive) {
+      return {
+        ok: false,
+        status: 'STOP_SWITCH_ACTIVE',
+        error: 'Outward debits were frozen by the account holder via the RBI Stop Switch',
+        alert: toPublicAlert(liveAlert)
+      };
     }
     if (liveCase.state !== 'HELD_PENDING_TP') {
       liveAlert.status = liveCase.state;
       liveAlert.decidedAt = nowIso;
       mem.alerts.set(token, structuredClone(liveAlert));
-      return { ok: false, status: 'ALREADY_FINALIZED', error: `Case already ${liveCase.state}`, alert: toPublicAlert(liveAlert) };
+      return {
+        ok: false,
+        status: 'ALREADY_FINALIZED',
+        error: `Case already ${liveCase.state}`,
+        alert: toPublicAlert(liveAlert)
+      };
     }
 
     liveCase.state = nextState;
@@ -771,6 +796,7 @@ export async function decideAlertByToken(token, action, opts = {}) {
 
   let finalizedCase = null;
   let finalizedAlert = null;
+  let txEarlyResult = null;
 
   try {
     await db.runTransaction(async (tx) => {
@@ -784,20 +810,38 @@ export async function decideAlertByToken(token, action, opts = {}) {
       const cData = cSnap.data();
 
       if (aData.status !== 'PENDING') {
-        const e = new Error('Already finalized');
-        e.code = 'ALREADY_FINALIZED';
-        throw e;
+        txEarlyResult = {
+          ok: false,
+          status: 'ALREADY_FINALIZED',
+          error: 'Already finalized',
+          alert: toPublicAlert(aData)
+        };
+        return;
       }
       if (Date.now() >= aData.expiresAtMs) {
         const e = new Error('Approval window expired');
         e.code = 'EXPIRED';
         throw e;
       }
+      if (action === 'approve' && cData.stopSwitchActive) {
+        txEarlyResult = {
+          ok: false,
+          status: 'STOP_SWITCH_ACTIVE',
+          error: 'Outward debits were frozen by the account holder via the RBI Stop Switch',
+          alert: toPublicAlert(aData)
+        };
+        return;
+      }
       if (cData.state !== 'HELD_PENDING_TP') {
+        const healedAlert = { ...aData, status: cData.state, decidedAt: nowIso };
         tx.set(alertRef, { status: cData.state, decidedAt: nowIso }, { merge: true });
-        const e = new Error(`Case already moved to ${cData.state}`);
-        e.code = 'ALREADY_FINALIZED';
-        throw e;
+        txEarlyResult = {
+          ok: false,
+          status: 'ALREADY_FINALIZED',
+          error: `Case already moved to ${cData.state}`,
+          alert: toPublicAlert(healedAlert)
+        };
+        return;
       }
 
       const nextAlert = {
@@ -832,11 +876,17 @@ export async function decideAlertByToken(token, action, opts = {}) {
     if (err.code === 'EXPIRED') {
       await expireTrustedPersonHoldIfDue(currentAlert.caseId).catch(() => {});
     }
+    const latestAlert = await getAlertByToken(token).catch(() => null);
     return {
       ok: false,
       status: err.code || 'CONFLICT',
-      error: err.message
+      error: err.message,
+      alert: latestAlert ? toPublicAlert(latestAlert) : null
     };
+  }
+
+  if (txEarlyResult) {
+    return txEarlyResult;
   }
 
   await appendCaseEvent(finalizedCase.id, 'TRUSTED_PERSON_DECIDED', {
@@ -907,6 +957,8 @@ export function subscribeToAlert(token, onUpdate, onError = () => {}) {
     );
 }
 
+let cachedLeaderboard = { ts: 0, value: null };
+
 /**
  * Records a Beat-the-Branch-Manager public red-team attempt with zero user-supplied HTML/PII.
  * @param {{ caseId: string, turns: number, outcome: string, riskScore: number, blockerSummary: string }} entry - Sanitized attempt metadata.
@@ -934,12 +986,13 @@ export async function recordRedTeamAttempt(entry) {
 
   const db = getFirestore();
   await db.collection('attempts').doc(item.id).set(item);
+  cachedLeaderboard = { ts: 0, value: null };
   return item;
 }
 
 /**
- * Returns aggregate stats (using `.count()` so counts >50 remain accurate) and recent entries
- * for the Beat-the-Branch-Manager leaderboard.
+ * Returns aggregate stats (using `.count()` with a 5s TTL cache so `/api/bootstrap` avoids
+ * redundant reads under burst traffic) and recent entries for Beat-the-Branch-Manager.
  * @returns {Promise<{ totalAttempts: number, releasedCount: number, recent: Array<Record<string, any>> }>} Leaderboard summary.
  */
 export async function getLeaderboardSummary() {
@@ -951,6 +1004,11 @@ export async function getLeaderboardSummary() {
     };
   }
 
+  const nowMs = Date.now();
+  if (cachedLeaderboard.value && nowMs - cachedLeaderboard.ts < 5000) {
+    return cachedLeaderboard.value;
+  }
+
   const db = getFirestore();
   const col = db.collection('attempts');
   const [recentSnap, totalAgg, releasedAgg] = await Promise.all([
@@ -959,11 +1017,13 @@ export async function getLeaderboardSummary() {
     col.where('released', '==', true).count().get()
   ]);
 
-  return {
+  const summary = {
     totalAttempts: Number(totalAgg.data().count || 0),
     releasedCount: Number(releasedAgg.data().count || 0),
     recent: recentSnap.docs.map((d) => d.data())
   };
+  cachedLeaderboard = { ts: nowMs, value: summary };
+  return summary;
 }
 
 /**
@@ -1039,30 +1099,37 @@ export async function updateDailyCounter(delta = {}) {
     };
   }
 
+  // Atomic write-only FieldValue.increment eliminates single-document read-lock contention under burst traffic
   const db = getFirestore();
   const ref = db.collection('counters').doc(dateKey);
-  const next = await db.runTransaction(async (tx) => {
-    const snap = await tx.get(ref);
-    const prev = snap.exists ? snap.data() : { dateKey, voiceSessions: 0, spendInr: 0, cases: 0 };
-    const updated = {
-      dateKey,
-      voiceSessions: Number(prev.voiceSessions || 0) + dVoice,
-      spendInr: Number((Number(prev.spendInr || 0) + dSpend).toFixed(4)),
-      cases: Number(prev.cases || 0) + dCases,
-      updatedAt: now.toISOString()
-    };
-    tx.set(ref, updated, { merge: true });
-    return updated;
-  });
-
-  const spendCapReached = next.spendInr >= CONFIG.limits.dailyMaxSpendInr;
-  const status = {
-    ...next,
-    spendCapReached,
-    voiceDegraded: next.voiceSessions >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
+  const incPayload = {
+    dateKey,
+    updatedAt: now.toISOString()
   };
-  cachedCounterSnapshot = { ts: Date.now(), value: status };
-  return status;
+  if (dVoice !== 0) incPayload.voiceSessions = FieldValue.increment(dVoice);
+  if (dSpend !== 0) incPayload.spendInr = FieldValue.increment(Number(dSpend.toFixed(4)));
+  if (dCases !== 0) incPayload.cases = FieldValue.increment(dCases);
+  await ref.set(incPayload, { merge: true });
+
+  if (cachedCounterSnapshot.value?.dateKey === dateKey) {
+    const cur = cachedCounterSnapshot.value;
+    const nextVoice = cur.voiceSessions + dVoice;
+    const nextSpend = Number((cur.spendInr + dSpend).toFixed(4));
+    const nextCases = cur.cases + dCases;
+    const spendCapReached = nextSpend >= CONFIG.limits.dailyMaxSpendInr;
+    const status = {
+      dateKey,
+      voiceSessions: nextVoice,
+      spendInr: nextSpend,
+      cases: nextCases,
+      spendCapReached,
+      voiceDegraded: nextVoice >= CONFIG.limits.dailyMaxVoiceSessions || spendCapReached
+    };
+    cachedCounterSnapshot = { ts: Date.now(), value: status };
+    return status;
+  }
+
+  return readDailyCounterStatus();
 }
 
 /**
